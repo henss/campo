@@ -23,7 +23,7 @@ jobs:
       # This job uses trusted default-branch code. It never checks out a PR,
       # downloads artifacts, reads App keys or writes a passing check result.
       - name: Re-execute earlier held checks for this revision
-        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
             const source = context.payload.workflow_run;
