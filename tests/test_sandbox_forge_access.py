@@ -241,6 +241,8 @@ def test_apply_sandbox_rotates_single_repo_to_v2_and_refreshes_agents(
         return ""
 
     monkeypatch.setattr(repository_access, "docker", _fake_docker)
+    grants_dir = team_dir / "grants"
+    grants_dir.mkdir(mode=0o700)
 
     access = forge_access_config.parse(
         {"access": {"repositories": {"app": {"developer": ["engineer"]}}}}
@@ -257,9 +259,12 @@ def test_apply_sandbox_rotates_single_repo_to_v2_and_refreshes_agents(
     }
     assert enrolled == ["app"]
     assert timers == [(private, 33689)]
+    owner = grants_dir.stat()
     assert docker_calls == [
         (
             "exec",
+            "-u",
+            f"{owner.st_uid}:{owner.st_gid}",
             "paperclip-server",
             "python3",
             "/app/server/campo-plugins/forgejo-agent-access/reconcile.py",
@@ -268,3 +273,26 @@ def test_apply_sandbox_rotates_single_repo_to_v2_and_refreshes_agents(
             "/etc/paperclip/forgejo-agent-access.json",
         )
     ]
+
+
+def test_refresh_refuses_when_grants_state_directory_is_missing(tmp_path, monkeypatch):
+    team_dir = tmp_path / "team"
+    team_dir.mkdir()
+    (team_dir / repository_access.FILE).write_text(json.dumps({"version": 2}))
+    monkeypatch.setattr(team, "admitted_repository", lambda _dir: "app")
+    monkeypatch.setattr(lead_access, "enroll", lambda _dir, _f, _repo: None)
+    with pytest.raises(RuntimeError, match="grant state directory is missing"):
+        repository_access.refresh(team_dir, Api("http://127.0.0.1:33689"))
+
+
+def test_refresh_refuses_when_grants_state_directory_is_symlink(tmp_path, monkeypatch):
+    team_dir = tmp_path / "team"
+    team_dir.mkdir()
+    target = tmp_path / "outside"
+    target.mkdir()
+    (team_dir / "grants").symlink_to(target)
+    (team_dir / repository_access.FILE).write_text(json.dumps({"version": 2}))
+    monkeypatch.setattr(team, "admitted_repository", lambda _dir: "app")
+    monkeypatch.setattr(lead_access, "enroll", lambda _dir, _f, _repo: None)
+    with pytest.raises(RuntimeError, match="grant state directory is missing"):
+        repository_access.refresh(team_dir, Api("http://127.0.0.1:33689"))

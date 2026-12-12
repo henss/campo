@@ -261,8 +261,21 @@ def refresh(directory: Path, forge: Api) -> None:
     lead_access.enroll(directory, forge, repository)
     if read(directory).get("version") != 2:
         return
+    # Run as the account that owns `team/grants` (mounted as
+    # `/var/lib/campo/forgejo-access` by `team.py`). `docker exec` defaults to
+    # container root (uid 0), which `reconcile.py` rejects to keep grant state
+    # private to the Paperclip lifecycle user. This relies on the sandbox guest
+    # Docker daemon sharing the host uid namespace (no userns-remap); test under
+    # userns-remap or a different lifecycle uid before changing this `-u` value.
+    # Refuse if `grants` is absent or a symlink instead of guessing a parent.
+    state = directory / "grants"
+    if not state.is_dir() or state.is_symlink():
+        raise RuntimeError("The Paperclip Forgejo grant state directory is missing.")
+    owner = state.stat()
     docker(
         "exec",
+        "-u",
+        f"{owner.st_uid}:{owner.st_gid}",
         container("paperclip", "server"),
         "python3",
         "/app/server/campo-plugins/forgejo-agent-access/reconcile.py",
