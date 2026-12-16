@@ -88,6 +88,11 @@ def from_cli_args(
         raise ValueError(f"--git-url (or --forgejo) is required for {kind}")
     token_env = "GITHUB_TOKEN" if kind == "github" else "CAMPO_FORGEJO_TOKEN"
     token = os.environ.get(token_env, "")
+    # Forgejo sandboxes serve private repos only and always require a token. GitHub
+    # allows unauthenticated read-only calls against public repos, which is handy for
+    # read-only checks; the trade-off is GitHub's 60 req/hr unauthenticated rate limit
+    # (and HTTP 404 on private repos). Retest both public and private GitHub repos
+    # before making GITHUB_TOKEN mandatory.
     if not token and kind != "github":
         raise ValueError(f"missing credential: set {token_env}")
     return as_review_wake_call(create_provider(kind, origin, token))
