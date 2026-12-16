@@ -1,0 +1,70 @@
+# Copy this starter file outside the repository before editing it for your host.
+# Never commit credentials, tokens, or personal env files to version control.
+#
+# Quick start:
+#   ./campo host plan path/to/host.yml
+#   ./campo host apply path/to/host.yml
+#   ./campo host doctor path/to/host.yml
+
+name: dev-vm
+
+# Private directory for generated Compose files, 0600 secret files, and per-identity
+# Hermes home directories. Defaults to ~/.local/share/campo/hosts/<name>.
+# state_dir: ~/.local/share/campo/hosts/dev-vm
+
+paperclip:
+  port: 3100
+  public_url: http://127.0.0.1:3100
+  # Uses the pinned ghcr.io/henss/campo/paperclip-reporting-line image by default.
+  # image: ghcr.io/henss/campo/paperclip-reporting-line@sha256:...
+
+hermes:
+  # "host" runs each identity as a Linux user systemd service that inherits existing
+  # host CLIs, MCP servers, and signed-in model subscriptions.
+  # Switch to "container" to run each identity inside the pinned GHCR hermes-managed
+  # Docker image instead.
+  runtime: host
+  executable: hermes
+  # Defaults to 127.0.0.1 so no extra network interface is exposed. If containerized
+  # Paperclip reaches native host Hermes over the Linux Docker bridge, set this to
+  # your Docker bridge gateway IP (for example, 172.17.0.1) rather than 0.0.0.0.
+  listen_host: 127.0.0.1
+  profiles:
+    - id: lead
+      name: Lead Engineer
+      role: lead
+      port: 8642
+      model:
+        provider: openai-codex
+        name: gpt-5.4
+        reasoning_effort: high
+      instructions: >-
+        Break goals into clear Paperclip tasks, coordinate pull requests, and route
+        completed work for independent review.
+      # Optional 0600 env file with extra provider or chat credentials for this profile:
+      # env_file: ~/.config/campo/lead.env
+
+    - id: reviewer
+      name: Independent Reviewer
+      role: reviewer
+      port: 8643
+      model:
+        provider: claude-subscription
+        name: claude-opus-4-6
+      instructions: >-
+        Review pull requests against repository standards, check tests and security
+        boundaries, and request changes when evidence is incomplete.
+      # env_file: ~/.config/campo/reviewer.env
+
+# Optional: point Hermes profiles at an existing Zulip server (disabled by default).
+zulip:
+  enabled: false
+  # url: https://zulip.example.internal
+
+# Connect to an external Git host instead of self-hosting Forgejo.
+git_provider:
+  kind: github
+  repository: your-org/your-repo
+  # Provide a scoped token via GITHUB_TOKEN or a private 0600 file:
+  token_env: GITHUB_TOKEN
+  # token_file: ~/.config/campo/github.token
