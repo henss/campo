@@ -30,6 +30,15 @@ _REVIEW_STATES = {
     "DISMISSED": "DISMISSED",
     "PENDING": "PENDING",
 }
+# Match GitHub branch-protection semantics for completed check runs:
+# - `skipped` and `neutral` map to `success` because path-filtered workflows (such as
+#   optional docs or native-install jobs) conclude `skipped` when untouched; the
+#   trade-off is that a misconfigured required workflow that self-skips also reads as
+#   passing, so enforce workflow triggers in branch protection.
+# - `cancelled`, `stale`, and unknown conclusions fall through to `error` so aborted
+#   or incomplete runs block merge instead of silently passing.
+# Retest tests/test_git_provider.py and tests/test_review_wake_checks.py before
+# changing either conclusion set.
 _SUCCESS_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
 _FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out", "action_required"})
 
