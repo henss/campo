@@ -40,8 +40,17 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+from control_plane.git_provider import supported_providers
 from control_plane.identity_score import FILENAME
-from control_plane.review_wake import board, landing, merge, pool, routing, states
+from control_plane.review_wake import (
+    board,
+    git_host,
+    landing,
+    merge,
+    pool,
+    routing,
+    states,
+)
 from control_plane.review_wake.auth import Call as Call
 from control_plane.review_wake.auth import http as http
 from control_plane.review_wake.auth import paperclip_from_env as paperclip_from_env
@@ -408,7 +417,11 @@ def route_phase(paperclip: Call, target: Target, path: str) -> dict[str, str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--forgejo", required=True, help="Forgejo origin")
+    parser.add_argument(
+        "--git-provider", choices=supported_providers(), default="forgejo"
+    )
+    parser.add_argument("--git-url", help="Git host API origin")
+    parser.add_argument("--forgejo", help="Forgejo origin (alias for --git-url)")
     parser.add_argument("--repository", required=True, help="owner/repo")
     parser.add_argument("--company", required=True)
     parser.add_argument("--project", required=True)
@@ -453,7 +466,11 @@ def main() -> None:
         ),
     )
     # Tokens come from the environment so they never appear in a command line.
-    forge = http(args.forgejo, "token " + os.environ["CAMPO_FORGEJO_TOKEN"])
+    forge = (
+        http(args.forgejo, "token " + os.environ["CAMPO_FORGEJO_TOKEN"])
+        if args.git_provider == "forgejo" and args.forgejo and not args.git_url
+        else git_host.from_cli_args(args.git_provider, args.git_url, args.forgejo)
+    )
     paperclip = paperclip_from_env()
     routed = route_phase(paperclip, target, args.routing)
     try:

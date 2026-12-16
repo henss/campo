@@ -301,13 +301,13 @@ def _fresh(rows: Any, seen: set[str]) -> list[Any]:
 
 
 def live_readers(settings: "LiveSettings") -> Readers:
-    """Build the injected callables that read a live sandbox over HTTP.
+    """Build the injected callables that read a live sandbox or host over HTTP.
 
     Kept apart from `collect_bundles` so the assembly logic stays pure and the one
     place that constructs authenticated clients is easy to audit.
     """
-    from control_plane.clients.forgejo import ForgejoClient, paginate
     from control_plane.clients.paperclip import PaperclipClient
+    from control_plane.git_provider import create_provider
 
     # A 500+ issue sandbox can take well over the 15s default to answer one
     # filtered page, so the live client uses a longer timeout than the shared
@@ -315,7 +315,12 @@ def live_readers(settings: "LiveSettings") -> Readers:
     paperclip = PaperclipClient(
         settings.paperclip_url, settings.paperclip_token, timeout=60
     )
-    forgejo = ForgejoClient(settings.forgejo_url, settings.forgejo_token, timeout=60)
+    provider = create_provider(
+        settings.git_provider,
+        settings.forgejo_url,
+        settings.forgejo_token,
+        timeout=60,
+    )
     base = f"/api/companies/{settings.company_id}"
     owner, name = settings.repo.split("/", 1)
     # Filter to the bounded terminal-plus-active set so a 500+ issue sandbox never
@@ -353,19 +358,16 @@ def live_readers(settings: "LiveSettings") -> Readers:
         )
 
     def get_pull(number: int) -> Any:
-        return forgejo.call(f"/repos/{owner}/{name}/pulls/{number}")
+        return provider.get_pull(owner, name, number)
 
     def list_reviews(number: int, page: int, limit: int) -> Any:
-        # `paginate` already walks every Forgejo page; return [] on page > 1 so
-        # `_paginate` never duplicates a PR with >= limit reviews.
-        if page > 1:
-            return []
-        return paginate(
-            forgejo, f"/repos/{owner}/{name}/pulls/{number}/reviews", limit=limit
-        )
+        del limit
+        # The Git provider already paginates every page; return [] on page > 1
+        # so `_paginate` never duplicates a PR with >= limit reviews.
+        return [] if page > 1 else provider.list_reviews(owner, name, number)
 
     def get_status(sha: str) -> Any:
-        return forgejo.call(f"/repos/{owner}/{name}/commits/{sha}/status")
+        return provider.get_combined_status(owner, name, sha)
 
     return Readers(
         list_issues,
@@ -388,19 +390,27 @@ class LiveSettings:
     repo: str
     forgejo_url: str
     forgejo_token: str
+    git_provider: str = "forgejo"
 
 
 def _live_parser() -> argparse.ArgumentParser:
+    from control_plane.git_provider import supported_providers
+
     parser = argparse.ArgumentParser(
         prog="campo advisory-scorecard-live",
-        description="Collect scorecard bundles from a live sandbox.",
+        description="Collect scorecard bundles from a live sandbox or host.",
     )
     parser.add_argument("--paperclip-url", required=True)
-    parser.add_argument("--forgejo-url", required=True)
+    parser.add_argument(
+        "--git-provider", choices=supported_providers(), default="forgejo"
+    )
+    parser.add_argument("--git-url", "--forgejo-url", dest="forgejo_url")
     parser.add_argument("--company-id", required=True)
     parser.add_argument("--repo", default=DEFAULT_REPO)
     parser.add_argument("--paperclip-token-file", type=Path)
-    parser.add_argument("--forgejo-token-file", type=Path)
+    parser.add_argument(
+        "--git-token-file", "--forgejo-token-file", dest="forgejo_token_file", type=Path
+    )
     parser.add_argument("--format", choices=("human", "json"), default="human")
     parser.add_argument("--out", type=Path, help="Save the collected JSON bundles")
     parser.add_argument("--as-of", help="Snapshot timestamp with UTC offset")
@@ -408,16 +418,26 @@ def _live_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> None:
-    """CLI: read a live sandbox and print or save the scorecard.
+    """CLI: read a live sandbox or host and print or save the scorecard.
 
-    Tokens come from PAPERCLIP_API_KEY / CAMPO_FORGEJO_TOKEN or the token-file
-    flags and are never printed. `--out` writes the raw bundles for offline use.
+    Tokens come from PAPERCLIP_API_KEY and CAMPO_FORGEJO_TOKEN (or GITHUB_TOKEN
+    when `--git-provider github`) or the token-file flags and are never printed.
     """
+    from control_plane.git_provider import GITHUB_DEFAULT_ORIGIN
+
     parser = _live_parser()
     args = parser.parse_args(argv)
+    git_url = args.forgejo_url or (
+        GITHUB_DEFAULT_ORIGIN if args.git_provider == "github" else ""
+    )
+    if not git_url:
+        parser.exit(2, "campo advisory scorecard-live: --git-url is required\n")
+    token_env = (
+        "GITHUB_TOKEN" if args.git_provider == "github" else "CAMPO_FORGEJO_TOKEN"
+    )
     try:
         paperclip_token = read_token("PAPERCLIP_API_KEY", args.paperclip_token_file)
-        forgejo_token = read_token("CAMPO_FORGEJO_TOKEN", args.forgejo_token_file)
+        git_token = read_token(token_env, args.forgejo_token_file)
     except ValueError as error:
         parser.exit(2, f"campo advisory scorecard-live: {error}\n")
     except OSError:
@@ -428,8 +448,9 @@ def main(argv: list[str] | None = None) -> None:
             paperclip_token,
             args.company_id,
             args.repo,
-            args.forgejo_url,
-            forgejo_token,
+            git_url,
+            git_token,
+            git_provider=args.git_provider,
         )
         bundles = collect_bundles(live_readers(settings))
     except ValueError as error:

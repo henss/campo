@@ -32,6 +32,18 @@ pull requests with Paperclip tasks. It assigns open tasks to role pools, wakes r
 on new commits, wakes authors when reviewers request changes, and alerts the lead when a
 pull request has approval.
 
+## Forge
+
+Legacy configuration term for the Git host (such as `components/forge/` or a sandbox
+`forge:` section). New code and host configs use `git_provider` and plain-English "Git
+host" wording.
+
+## Git host (`git_provider`)
+
+The service that hosts repositories, pull requests, reviews, and commit checks: Forgejo
+by default inside sandboxes, or GitHub (and pluggable custom providers) on connected
+hosts.
+
 ## Head task
 
 A Paperclip review or landing task tied to one pull-request commit SHA. Tying the task
