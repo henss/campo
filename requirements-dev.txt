@@ -1,11 +1,11 @@
-ansible-core==2.21.7
+ansible-core==2.22.1
 pytest==9.2.0
 jsonschema==4.26.0
 PyYAML==6.0.5
 ruff==0.17.8
 build==1.6.1
 pre-commit==4.7.0
-mypy==2.4.1
+mypy==2.5.0
 pylint==4.2.0
 import-linter==2.18
 pip-audit==2.10.1
