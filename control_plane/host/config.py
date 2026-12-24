@@ -19,9 +19,7 @@ from control_plane.host.mcp import McpServerConfig, parse_mcp_servers
 from control_plane.host.paperclip_tools import (
     DEFAULT_PAPERCLIP_PORT as DEFAULT_PAPERCLIP_PORT,
 )
-from control_plane.host.paperclip_tools import (
-    PaperclipConfig as PaperclipConfig,
-)
+from control_plane.host.paperclip_tools import PaperclipConfig as PaperclipConfig
 from control_plane.host.paperclip_tools import (
     ProfilePaperclipConfig as ProfilePaperclipConfig,
 )
@@ -29,12 +27,8 @@ from control_plane.host.paperclip_tools import (
     parse_paperclip_config,
     parse_profile_paperclip,
 )
-from control_plane.host.zulip import (
-    ProfileZulipConfig as ProfileZulipConfig,
-)
-from control_plane.host.zulip import (
-    ZulipConfig as ZulipConfig,
-)
+from control_plane.host.zulip import ProfileZulipConfig as ProfileZulipConfig
+from control_plane.host.zulip import ZulipConfig as ZulipConfig
 from control_plane.host.zulip import (
     parse_profile_zulip,
     parse_zulip_config,
@@ -54,11 +48,7 @@ DEFAULT_HERMES_LISTEN_HOST = "127.0.0.1"
 MIN_DELIVERY_INTERVAL_MINUTES = 1
 MAX_DELIVERY_INTERVAL_MINUTES = 60
 DEFAULT_DELIVERY_INTERVAL_MINUTES = 2
-# Matches control_plane.delivery.reconcile.SLA_HOURS (24h = one business day
-# before nudging an idle PR head, and 48h / 2x SLA before escalating to the lead).
-# Shorter windows cause noisy nudges on async reviews; longer windows delay stall
-# alerts (set 0 to disable chasing). Retest tests/test_delivery.py and
-# tests/test_host_practices.py before changing this default.
+# Wait 1 min for Paperclip; see control_plane/delivery/reconcile.py.
 DEFAULT_DELIVERY_SLA_HOURS = 24.0
 
 
@@ -87,6 +77,9 @@ class HermesProfile:  # pylint: disable=too-many-instance-attributes
     instructions: str = ""
     env_file: Path | None = None
     git: GitIdentity | None = None
+    # None defaults to enabled when container mode has github.token_file; set
+    # false explicitly for least-privilege non-coding roles.
+    git_access: bool | None = None
     mcp_servers: dict[str, McpServerConfig] = field(default_factory=dict)
     zulip: ProfileZulipConfig | None = None
     paperclip: ProfilePaperclipConfig | None = None
@@ -178,18 +171,16 @@ def _opt_path(
     return _path(data[key], base_dir, f"{prefix}.{key}") if key in data else None
 
 
+def _opt_text(data: dict[str, Any], key: str, prefix: str) -> str | None:
+    return _text(data[key], f"{prefix}.{key}") if key in data else None
+
+
 def _parse_model(raw: Any, label: str) -> ModelBinding:
     data = _mapping(raw, {"provider", "name", "base_url", "reasoning_effort"}, label)
     provider = _text(data.get("provider"), f"{label}.provider")
     name = _text(data.get("name"), f"{label}.name")
-    base_url = (
-        _text(data["base_url"], f"{label}.base_url") if "base_url" in data else None
-    )
-    effort = (
-        _text(data["reasoning_effort"], f"{label}.reasoning_effort")
-        if "reasoning_effort" in data
-        else None
-    )
+    base_url = _opt_text(data, "base_url", label)
+    effort = _opt_text(data, "reasoning_effort", label)
     if effort is not None and effort not in EFFORTS:
         raise ValueError(
             f"{label}.reasoning_effort must be one of {', '.join(sorted(EFFORTS))}"
@@ -261,6 +252,7 @@ def _parse_profiles(
                 "instructions",
                 "env_file",
                 "git",
+                "git_access",
                 "mcp_servers",
                 "zulip",
                 "paperclip",
@@ -295,6 +287,9 @@ def _parse_profiles(
                 f"{label}.paperclip.mcp_enabled conflicts with {label}.mcp_servers.paperclip; "
                 "configure only one"
             )
+        git_access = data.get("git_access")
+        if git_access is not None and type(git_access) is not bool:
+            raise ValueError(f"{label}.git_access must be true or false")
         profiles.append(
             HermesProfile(
                 id=pid,
@@ -306,6 +301,7 @@ def _parse_profiles(
                 instructions=instructions.strip(),
                 env_file=env_file,
                 git=_parse_profile_git(data.get("git"), f"{label}.git"),
+                git_access=git_access,
                 mcp_servers=mcp_servers,
                 zulip=parse_profile_zulip(
                     data.get("zulip"), f"{label}.zulip", base_dir
@@ -343,7 +339,7 @@ def _parse_hermes(
     )
     if any(ch.isspace() for ch in listen_host):
         raise ValueError("hermes.listen_host must not contain whitespace")
-    image = _text(data["image"], "hermes.image") if "image" in data else None
+    image = _opt_text(data, "image", "hermes")
     include_rules = data.get("include_campo_rules", True)
     if type(include_rules) is not bool:
         raise ValueError("hermes.include_campo_rules must be true or false")
@@ -376,11 +372,7 @@ def _parse_git_provider(raw: Any, base_dir: Path) -> GitProviderConfig:
     repo = _text(data.get("repository"), "git_provider.repository")
     if "/" not in repo:
         raise ValueError("git_provider.repository must be in owner/repo format")
-    token_env = (
-        _text(data["token_env"], "git_provider.token_env")
-        if "token_env" in data
-        else None
-    )
+    token_env = _opt_text(data, "token_env", "git_provider")
     token_file = _opt_path(data, "token_file", base_dir, "git_provider")
     return GitProviderConfig(
         kind=kind, url=url, repository=repo, token_env=token_env, token_file=token_file
@@ -472,12 +464,6 @@ def load(path: Path) -> HostConfig:
             raise ValueError("default_model must name a key in models")
         default_model = raw_default
     base_dir = path.resolve().parent
-    # Mutable host runtime state (generated Compose files, 0600 secrets, and Hermes
-    # homes) belongs under XDG_STATE_HOME (~/.local/state/campo/hosts/<name>) rather
-    # than XDG_DATA_HOME (~/.local/share/campo/hosts/<name>). Existing deployments
-    # that relied on the old default must move that directory or set state_dir
-    # explicitly before running `campo host apply`; otherwise apply treats the new path
-    # as empty, regenerates secrets, and leaves earlier services running at the old path.
     default_state = xdg_state_dir("hosts", name)
     state_dir = (
         _path(data["state_dir"], base_dir, "state_dir")

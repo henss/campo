@@ -19,6 +19,10 @@ from control_plane.host.delivery import (
     delivery_timer_name,
     delivery_timer_unit,
 )
+from control_plane.host.git_auth import (
+    apply_container_git_auth,
+    ensure_auth_scripts_if_needed,
+)
 from control_plane.host.mcp import render_mcp_servers
 from control_plane.host.paperclip_tools import (
     PaperclipConfig,
@@ -126,10 +130,7 @@ def paperclip_compose(config: HostConfig, images: dict[str, str]) -> dict[str, A
             "PAPERCLIP_AUTH_PUBLIC_BASE_URL": config.paperclip.public_url,
             "PAPERCLIP_DEPLOYMENT_MODE": "authenticated",
             "PAPERCLIP_DEPLOYMENT_EXPOSURE": "private",
-            # Keep the heartbeat scheduler enabled by default so assigned tasks and
-            # recurring routines wake Hermes gateways without manual triggers.
-            # Disabling it stops automatic heartbeats and routines (useful only for
-            # UI-only checks without background LLM spend).
+            # Keep the heartbeat scheduler enabled by default.
             "HEARTBEAT_SCHEDULER_ENABLED": "true",
         },
         "volumes": ["paperclip:/paperclip"],
@@ -148,11 +149,7 @@ def paperclip_compose(config: HostConfig, images: dict[str, str]) -> dict[str, A
             "retries": 3,
             "start_period": "120s",
         },
-        # Matches
-        # components/orchestration/paperclip/deploy/templates/paperclip.compose.yml.j2:
-        # caps runaway child processes while leaving headroom for the Node server,
-        # plugin workers, and concurrent requests. Exceeding this limit fails new
-        # process spawns with EAGAIN; retest under concurrent load before lowering.
+        # Matches paperclip.compose.yml.j2; exceeding caps child spawns with EAGAIN.
         "pids_limit": 2048,
         "restart": "unless-stopped",
     }
@@ -301,6 +298,7 @@ def hermes_container_compose(
     hermes_root: Path,
     *,
     skills_root: Path | None = None,
+    git_auth_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Render Docker Compose when `hermes.runtime: container` is selected."""
     image = config.hermes.image or images["hermes_managed"]
@@ -310,11 +308,7 @@ def hermes_container_compose(
         env: dict[str, str] = {
             "HERMES_HOME": "/opt/data",
             "HOME": "/opt/data",
-            # Matches
-            # components/agent-runtime/hermes/deploy/templates/hermes.compose.yml.j2:
-            # stops the pinned Hermes image from running its interactive config-migration pass and
-            # rewriting Campo's minimal config.yaml in place on container startup. Test a
-            # fresh container boot against an upgraded Hermes image before removing this.
+            # Stops Hermes from rewriting config.yaml on container start.
             "HERMES_SKIP_CONFIG_MIGRATION": "1",
             # Container-internal bind only; host port mapping restricts exposure to listen_host.
             "API_SERVER_HOST": "0.0.0.0",  # noqa: S104 -- host port binds listen_host
@@ -334,6 +328,7 @@ def hermes_container_compose(
         volumes = [f"{profile_dir}:/opt/data"]
         if skills_root is not None:
             volumes.append(f"{skills_root}:{CONTAINER_SKILLS_DIR}:ro")
+        apply_container_git_auth(config, profile, env, volumes, git_auth_dir)
         svc: dict[str, Any] = {
             "image": image,
             "command": ["gateway", "run"],
@@ -459,11 +454,16 @@ def render_all(
 
     hermes_compose_path: Path | None = None
     if config.hermes.runtime == "container":
+        git_auth_dir = ensure_auth_scripts_if_needed(config)
         hermes_compose_path = hermes_root / "compose.yaml"
         hermes_compose_path.write_text(
             yaml.safe_dump(
                 hermes_container_compose(
-                    config, images, hermes_root, skills_root=skills_root
+                    config,
+                    images,
+                    hermes_root,
+                    skills_root=skills_root,
+                    git_auth_dir=git_auth_dir,
                 ),
                 sort_keys=False,
             ),

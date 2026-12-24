@@ -4,6 +4,11 @@
 
 The owner must approve the first public release.
 
+- Mount `git_provider.token_file` with no write access alongside `campo-git-askpass` and
+  a `gh` wrapper in container-mode Hermes agents so private GitHub access works without
+  putting raw tokens in container environment variables. Set `git_access: false` per
+  profile to opt out.
+
 - Get a scorecard for a team on Paperclip Cloud that works on GitHub.
   `campo advisory collect` no longer needs Campo labels on the agents or a Git account
   for each agent. It reads names, models, authors and review decisions from Paperclip.

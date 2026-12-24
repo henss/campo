@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import socket
-import stat
 import subprocess
 import urllib.error
 import urllib.request
@@ -15,8 +14,11 @@ from typing import Any
 
 from control_plane.common.constants import CheckResult
 from control_plane.host.config import HostConfig, load
+from control_plane.host.git_auth import doctor_container_git_auth
+from control_plane.host.git_auth import (
+    doctor_profile_env_files as _doctor_profile_env_files,
+)
 from control_plane.host.paperclip_tools import (
-    check_env_file_key,
     doctor_paperclip_profiles,
     resolve_tool_preset,
 )
@@ -120,58 +122,6 @@ def _doctor_paperclip_profiles(config: HostConfig) -> list[CheckResult]:
     return doctor_paperclip_profiles(config.hermes.profiles, config.hermes.runtime)
 
 
-def _doctor_profile_env_files(config: HostConfig) -> list[CheckResult]:
-    checks: list[CheckResult] = []
-    for profile in config.hermes.profiles:
-        env_file = profile.env_file
-        if env_file is None:
-            continue
-        if profile.model.provider == CLAUDE_SUBSCRIPTION_PROVIDER:
-            ok, detail, fix = check_env_file_key(
-                env_file,
-                CLAUDE_OAUTH_TOKEN_ENV,
-                fix_hint=(
-                    f"Create {env_file} with mode 0600 holding "
-                    f"{CLAUDE_OAUTH_TOKEN_ENV}=<token>."
-                ),
-            )
-            checks.append(
-                CheckResult(
-                    f"hermes:{profile.id}:env",
-                    f"credentials ({env_file.name})",
-                    ok,
-                    detail,
-                    fix,
-                )
-            )
-            continue
-        if not env_file.is_file():
-            checks.append(
-                CheckResult(
-                    f"hermes:{profile.id}:env",
-                    f"env file ({env_file.name})",
-                    False,
-                    f"missing ({env_file})",
-                    f"Create {env_file} with mode 0600 for this profile's credentials.",
-                )
-            )
-            continue
-        mode = stat.S_IMODE(env_file.stat().st_mode)
-        mode_ok = mode == 0o600
-        checks.append(
-            CheckResult(
-                f"hermes:{profile.id}:env",
-                f"env file ({env_file.name})",
-                mode_ok,
-                f"0600 ({env_file.name})"
-                if mode_ok
-                else f"insecure mode {oct(mode)} ({env_file})",
-                "" if mode_ok else f"Run `chmod 0600 {env_file}`.",
-            )
-        )
-    return checks
-
-
 def run_doctor(config: HostConfig) -> list[CheckResult]:
     """Check Docker, Paperclip, each Hermes identity, and optional Git provider auth."""
     results: list[CheckResult] = []
@@ -259,6 +209,7 @@ def run_doctor(config: HostConfig) -> list[CheckResult]:
                 else "Set the configured token_env or create the 0600 token_file.",
             )
         )
+        results.extend(doctor_container_git_auth(config))
     if config.delivery.enabled:
         if config.delivery.env_file is not None:
             env_ok = config.delivery.env_file.is_file()

@@ -68,6 +68,9 @@ hermes:
       # git:
       #   name: Lead Engineer
       #   email: lead-bot@example.com
+      # Optional opt-out for container GitHub token mounts (enabled by default
+      # when git_provider.kind is github and token_file is set):
+      # git_access: false
       # Optional Paperclip identity and role-scoped MCP access for Zulip conversations:
       # paperclip:
       #   agent_id: "00000000-0000-4000-8000-000000000011"
