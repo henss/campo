@@ -4,6 +4,10 @@
 
 The owner must approve the first public release.
 
+- Enable role-scoped Paperclip MCP tools by default whenever a connected-host Hermes
+  profile declares a `paperclip` block. Set `mcp_enabled: false` to opt out, or when
+  defining a custom `mcp_servers.paperclip` entry.
+
 - Get a scorecard for a team on Paperclip Cloud that works on GitHub.
   `campo advisory collect` no longer needs Campo labels on the agents or a Git account
   for each agent. It reads names, models, authors and review decisions from Paperclip.

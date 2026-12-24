@@ -276,7 +276,7 @@ def _parse_profiles(
         ):
             raise ValueError(
                 f"{label}.paperclip.mcp_enabled conflicts with {label}.mcp_servers.paperclip; "
-                "configure only one"
+                "set paperclip.mcp_enabled: false or configure only one"
             )
         profiles.append(
             HermesProfile(

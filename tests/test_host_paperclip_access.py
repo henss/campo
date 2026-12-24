@@ -286,3 +286,45 @@ def test_doctor_and_plan_report_paperclip_mcp_state(
     assert [c.ok for c in cli._doctor_paperclip_profiles(cfg_no_env)] == [True, False]
     monkeypatch.setenv("PAPERCLIP_API_KEY", "test-key")
     assert [c.ok for c in cli._doctor_paperclip_profiles(cfg_no_env)] == [True, True]
+
+
+def test_mcp_enabled_defaults_true_and_supports_explicit_opt_out(
+    tmp_path: Path,
+) -> None:
+    raw = _host_with_paperclip_chat(tmp_path)
+    lead = raw["hermes"]["profiles"][0]
+    lead["paperclip"] = {"agent_id": "agent-lead-1"}
+    reviewer = raw["hermes"]["profiles"][1]
+    reviewer["paperclip"] = {"agent_id": "agent-rev-1", "mcp_enabled": False}
+    observer = raw["hermes"]["profiles"][2]
+    observer["paperclip"] = {"mcp_enabled": False}
+    observer["mcp_servers"] = {"paperclip": {"url": "http://127.0.0.1:3100/mcp"}}
+
+    cfg = config.load(_write_yaml(tmp_path / "host.yml", raw))
+    assert cfg.hermes.profiles[0].paperclip is not None
+    assert cfg.hermes.profiles[0].paperclip.mcp_enabled is True
+    assert cfg.hermes.profiles[1].paperclip is not None
+    assert cfg.hermes.profiles[1].paperclip.mcp_enabled is False
+    assert cfg.hermes.profiles[2].paperclip is not None
+    assert cfg.hermes.profiles[2].paperclip.mcp_enabled is False
+
+    rendered = render.render_all(
+        cfg, systemd_dir=tmp_path / "systemd", repo_root=REPO_ROOT
+    )
+    state = Path(rendered["state_dir"])
+    lead_cfg = yaml.safe_load((state / "hermes/lead/config.yaml").read_text("utf-8"))
+    reviewer_cfg = yaml.safe_load(
+        (state / "hermes/reviewer/config.yaml").read_text("utf-8")
+    )
+    observer_cfg = yaml.safe_load(
+        (state / "hermes/observer/config.yaml").read_text("utf-8")
+    )
+
+    assert "paperclip" in lead_cfg["mcp_servers"]
+    assert "mcp_servers" not in reviewer_cfg
+    assert observer_cfg["mcp_servers"]["paperclip"] == {
+        "url": "http://127.0.0.1:3100/mcp"
+    }
+
+    # Verify default dataclass value too.
+    assert paperclip_tools.ProfilePaperclipConfig().mcp_enabled is True

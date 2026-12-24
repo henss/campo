@@ -144,7 +144,10 @@ class ProfilePaperclipConfig:
     agent_id: str | None = None
     company_id: str | None = None
     project_id: str | None = None
-    mcp_enabled: bool = False
+    # On by default so connected-host profiles declaring a `paperclip:` block get
+    # role-scoped MCP tools out of the box without manual curl calls; set
+    # `mcp_enabled: false` explicitly to opt out.
+    mcp_enabled: bool = True
     mcp_command: str = DEFAULT_PAPERCLIP_MCP_COMMAND
     mcp_args: tuple[str, ...] = ()
     tool_preset: str | None = None
@@ -240,7 +243,7 @@ def parse_profile_paperclip(raw: Any, label: str) -> ProfilePaperclipConfig | No
             "in the profile's 0600 env_file"
         )
     data = _mapping(raw, PROFILE_PAPERCLIP_KEYS, label)
-    mcp_enabled = data.get("mcp_enabled", False)
+    mcp_enabled = data.get("mcp_enabled", True)
     if type(mcp_enabled) is not bool:
         raise ValueError(f"{label}.mcp_enabled must be true or false")
     mcp_command = (

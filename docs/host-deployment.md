@@ -229,8 +229,9 @@ Zulip server reachability, and Paperclip Zulip endpoint status.
 ### Acting on Paperclip from Zulip
 
 To let Hermes identities inspect or update Paperclip issues directly during Zulip
-conversations, configure shared workspace identifiers under `paperclip:` and enable
-role-scoped Paperclip MCP access on each participating profile:
+conversations, configure shared workspace identifiers under `paperclip:` and add a
+`paperclip:` block to each participating profile. Declaring `paperclip:` turns on
+role-scoped Paperclip MCP access automatically; set `mcp_enabled: false` to opt out:
 
 ```yaml
 paperclip:
@@ -246,7 +247,6 @@ hermes:
       env_file: ~/.config/campo/lead.env
       paperclip:
         agent_id: "00000000-0000-4000-8000-000000000011"
-        mcp_enabled: true
       zulip:
         email: lead-bot@zulip.example.internal
         env_file: ~/.config/campo/lead-zulip.env

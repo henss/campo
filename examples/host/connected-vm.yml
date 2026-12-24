@@ -62,10 +62,11 @@ hermes:
       # Optional 0600 Hermes runtime env file with persistent PAPERCLIP_API_KEY
       # (add ZULIP_API_KEY here for `ingress: hermes` instead of zulip.env_file):
       # env_file: ~/.config/campo/lead.env
-      # Optional Paperclip identity and role-scoped MCP access for Zulip conversations:
+      # Optional Paperclip identity and role-scoped MCP access (enabled by default
+      # whenever `paperclip:` is declared; set `mcp_enabled: false` to opt out):
       # paperclip:
       #   agent_id: "00000000-0000-4000-8000-000000000011"
-      #   mcp_enabled: true
+      #   # mcp_enabled: true
       #   # tool_preset defaults to the profile role (unknown roles default to readonly):
       #   # tool_preset: lead
       # Optional Zulip bot identity and host-only 0600 ZULIP_API_KEY file (for `ingress: paperclip`):
@@ -92,7 +93,7 @@ hermes:
       # env_file: ~/.config/campo/reviewer.env
       # paperclip:
       #   agent_id: "00000000-0000-4000-8000-000000000012"
-      #   mcp_enabled: true
+      #   # mcp_enabled: true
       # zulip:
       #   email: reviewer-bot@zulip.example.internal
       #   env_file: ~/.config/campo/reviewer-zulip.env
