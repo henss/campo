@@ -19,6 +19,7 @@ from control_plane.host.paperclip_tools import (
     resolve_tool_preset,
 )
 from control_plane.host.render import pinned_images, render_all
+from control_plane.host.zulip_health import zulip_server_health
 from control_plane.host.zulip_paperclip import (
     doctor_paperclip_zulip,
     sync_host_zulip_if_configured,
@@ -40,49 +41,7 @@ def _http_health(url: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
-def _is_sso_gate(status: int, headers: Any) -> bool:
-    """Return True when an HTTPS endpoint responds with an external SSO gate."""
-    if status == 403 and headers is not None:
-        lower = {str(k).lower(): str(v).lower() for k, v in headers.items()}
-        if (
-            "cf-access-domain" in lower
-            or "cf-mitigated" in lower
-            or "cloudflareaccess" in lower.get("www-authenticate", "")
-            or "cloudflareaccess.com" in lower.get("location", "")
-        ):
-            return True
-    if status in (301, 302, 303, 307, 308, 401) and headers is not None:
-        location = str(headers.get("Location") or headers.get("location") or "").lower()
-        if any(
-            marker in location
-            for marker in (
-                "cloudflareaccess.com",
-                "/cdn-cgi/access/login",
-                "accounts.google.com",
-            )
-        ):
-            return True
-    return False
-
-
-def _zulip_health(url: str, *, internal: bool) -> tuple[bool, str]:
-    if internal:
-        return _http_health(url)
-    try:
-        with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_SECONDS) as resp:  # noqa: S310 -- configured Zulip health check
-            body = resp.read().decode("utf-8", errors="replace")
-            if resp.status == 200:
-                return True, f"HTTP 200 ({body[:60].strip() or 'ok'})"
-            return False, f"HTTP {resp.status}"
-    except urllib.error.HTTPError as exc:
-        if url.startswith("https://") and _is_sso_gate(exc.code, exc.headers):
-            return (
-                True,
-                f"HTTP {exc.code} behind external SSO (set zulip.internal_url to probe directly)",
-            )
-        return False, f"HTTP {exc.code}"
-    except (urllib.error.URLError, OSError) as exc:
-        return False, str(exc)
+_zulip_health = zulip_server_health
 
 
 def _tcp_open(host: str, port: int) -> bool:
@@ -229,7 +188,7 @@ def run_doctor(config: HostConfig) -> list[CheckResult]:
             and z_url.startswith("https://")
             and z_detail.startswith(("HTTP 403", "HTTP 401", "HTTP 30"))
         ):
-            z_ok, z_detail = _zulip_health(z_url, internal=False)
+            z_ok, z_detail = zulip_server_health(z_url, timeout=PROBE_TIMEOUT_SECONDS)
         results.append(
             CheckResult(
                 "zulip",

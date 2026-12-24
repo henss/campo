@@ -31,13 +31,9 @@ DEFAULT_AGENT_HANDOFF_WINDOW_MINUTES = 15
 MIN_AGENT_HANDOFF_WINDOW_MINUTES = 1
 MAX_AGENT_HANDOFF_WINDOW_MINUTES = 1440
 
-HOST_ZULIP_KEYS = frozenset(
+_COMMON_ZULIP_KEYS = frozenset(
     {
         "enabled",
-        "ingress",
-        "url",
-        "internal_url",
-        "default_streams",
         "streams",
         "allowed_users",
         "dm_policy",
@@ -48,21 +44,13 @@ HOST_ZULIP_KEYS = frozenset(
         "agent_handoff_window_minutes",
     }
 )
-PROFILE_ZULIP_KEYS = frozenset(
-    {
-        "enabled",
-        "email",
-        "env_file",
-        "streams",
-        "allowed_users",
-        "dm_policy",
-        "chatmode",
-        "home_channel",
-        "allow_agent_mentions",
-        "max_agent_handoffs",
-        "agent_handoff_window_minutes",
-    }
-)
+HOST_ZULIP_KEYS = _COMMON_ZULIP_KEYS | {
+    "ingress",
+    "url",
+    "internal_url",
+    "default_streams",
+}
+PROFILE_ZULIP_KEYS = _COMMON_ZULIP_KEYS | {"email", "env_file"}
 
 
 @dataclass(frozen=True)
@@ -184,6 +172,29 @@ def _int_range(value: Any, min_val: int, max_val: int, label: str) -> int:
     return value
 
 
+def _http_url(value: Any, label: str) -> str:
+    url = _single_line(value, label).rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"{label} must start with http:// or https://")
+    return url
+
+
+def _opt_field(
+    data: dict[str, Any], key: str, parser: Any, label: str, *args: Any
+) -> Any:
+    return parser(data[key], *args, f"{label}.{key}") if key in data else None
+
+
+def _opt_int_range(
+    data: dict[str, Any], key: str, min_val: int, max_val: int, label: str
+) -> int | None:
+    return (
+        _int_range(data[key], min_val, max_val, f"{label}.{key}")
+        if key in data
+        else None
+    )
+
+
 def parse_zulip_config(raw: Any) -> ZulipConfig:
     """Parse and validate top-level `zulip:` host settings."""
     if raw is None:
@@ -195,16 +206,12 @@ def parse_zulip_config(raw: Any) -> ZulipConfig:
     ingress = _choice(
         data.get("ingress", "paperclip"), ZULIP_INGRESS_MODES, "zulip.ingress"
     )
-    url = _single_line(data.get("url"), "zulip.url").rstrip("/")
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("zulip.url must start with http:// or https://")
-    internal_url: str | None = None
-    if "internal_url" in data and data["internal_url"] is not None:
-        internal_url = _single_line(data["internal_url"], "zulip.internal_url").rstrip(
-            "/"
-        )
-        if not internal_url.startswith(("http://", "https://")):
-            raise ValueError("zulip.internal_url must start with http:// or https://")
+    url = _http_url(data.get("url"), "zulip.url")
+    internal_url = (
+        _http_url(data["internal_url"], "zulip.internal_url")
+        if data.get("internal_url") is not None
+        else None
+    )
     return ZulipConfig(
         enabled=True,
         ingress=ingress,
@@ -227,25 +234,19 @@ def parse_zulip_config(raw: Any) -> ZulipConfig:
             if "allow_agent_mentions" in data
             else None
         ),
-        max_agent_handoffs=(
-            _int_range(
-                data["max_agent_handoffs"],
-                MIN_MAX_AGENT_HANDOFFS,
-                MAX_MAX_AGENT_HANDOFFS,
-                "zulip.max_agent_handoffs",
-            )
-            if "max_agent_handoffs" in data
-            else None
+        max_agent_handoffs=_opt_int_range(
+            data,
+            "max_agent_handoffs",
+            MIN_MAX_AGENT_HANDOFFS,
+            MAX_MAX_AGENT_HANDOFFS,
+            "zulip",
         ),
-        agent_handoff_window_minutes=(
-            _int_range(
-                data["agent_handoff_window_minutes"],
-                MIN_AGENT_HANDOFF_WINDOW_MINUTES,
-                MAX_AGENT_HANDOFF_WINDOW_MINUTES,
-                "zulip.agent_handoff_window_minutes",
-            )
-            if "agent_handoff_window_minutes" in data
-            else None
+        agent_handoff_window_minutes=_opt_int_range(
+            data,
+            "agent_handoff_window_minutes",
+            MIN_AGENT_HANDOFF_WINDOW_MINUTES,
+            MAX_AGENT_HANDOFF_WINDOW_MINUTES,
+            "zulip",
         ),
     )
 
@@ -275,55 +276,27 @@ def parse_profile_zulip(
         email=_email(data.get("email"), f"{label}.email"),
         enabled=True,
         env_file=env_file,
-        streams=(
-            _stream_list(data["streams"], f"{label}.streams")
-            if "streams" in data
-            else None
+        streams=_opt_field(data, "streams", _stream_list, label),
+        allowed_users=_opt_field(data, "allowed_users", _email_list, label),
+        dm_policy=_opt_field(data, "dm_policy", _choice, label, ZULIP_DM_POLICIES),
+        chatmode=_opt_field(data, "chatmode", _choice, label, ZULIP_CHATMODES),
+        home_channel=_opt_field(data, "home_channel", _home_channel, label),
+        allow_agent_mentions=_opt_field(
+            data, "allow_agent_mentions", _bool_field, label
         ),
-        allowed_users=(
-            _email_list(data["allowed_users"], f"{label}.allowed_users")
-            if "allowed_users" in data
-            else None
+        max_agent_handoffs=_opt_int_range(
+            data,
+            "max_agent_handoffs",
+            MIN_MAX_AGENT_HANDOFFS,
+            MAX_MAX_AGENT_HANDOFFS,
+            label,
         ),
-        dm_policy=(
-            _choice(data["dm_policy"], ZULIP_DM_POLICIES, f"{label}.dm_policy")
-            if "dm_policy" in data
-            else None
-        ),
-        chatmode=(
-            _choice(data["chatmode"], ZULIP_CHATMODES, f"{label}.chatmode")
-            if "chatmode" in data
-            else None
-        ),
-        home_channel=(
-            _home_channel(data["home_channel"], f"{label}.home_channel")
-            if "home_channel" in data
-            else None
-        ),
-        allow_agent_mentions=(
-            _bool_field(data["allow_agent_mentions"], f"{label}.allow_agent_mentions")
-            if "allow_agent_mentions" in data
-            else None
-        ),
-        max_agent_handoffs=(
-            _int_range(
-                data["max_agent_handoffs"],
-                MIN_MAX_AGENT_HANDOFFS,
-                MAX_MAX_AGENT_HANDOFFS,
-                f"{label}.max_agent_handoffs",
-            )
-            if "max_agent_handoffs" in data
-            else None
-        ),
-        agent_handoff_window_minutes=(
-            _int_range(
-                data["agent_handoff_window_minutes"],
-                MIN_AGENT_HANDOFF_WINDOW_MINUTES,
-                MAX_AGENT_HANDOFF_WINDOW_MINUTES,
-                f"{label}.agent_handoff_window_minutes",
-            )
-            if "agent_handoff_window_minutes" in data
-            else None
+        agent_handoff_window_minutes=_opt_int_range(
+            data,
+            "agent_handoff_window_minutes",
+            MIN_AGENT_HANDOFF_WINDOW_MINUTES,
+            MAX_AGENT_HANDOFF_WINDOW_MINUTES,
+            label,
         ),
     )
 

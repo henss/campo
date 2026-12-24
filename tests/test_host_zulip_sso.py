@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
-from control_plane.host import cli, config, zulip_paperclip
+from control_plane.host import config, zulip_health, zulip_paperclip
 
 
 def _write_yaml(path: Path, data: dict[str, Any]) -> Path:
@@ -125,8 +125,8 @@ def test_internal_url_default_streams_api_key_fallback_and_sso_doctor(
         )
 
     monkeypatch.setattr(urllib.request, "urlopen", raise_sso)
-    ok, detail = cli._zulip_health(  # pylint: disable=protected-access
-        "https://chat.example.com/api/v1/server_settings", internal=False
+    ok, detail = zulip_health.zulip_server_health(
+        "https://chat.example.com/api/v1/server_settings"
     )
     assert ok is True
     assert "external SSO" in detail
