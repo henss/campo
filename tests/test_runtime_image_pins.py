@@ -120,7 +120,7 @@ def test_build_pins_affect_only_the_images_that_use_them(image_root):
     assert digests(image_root) == baseline
 
 
-@pytest.mark.parametrize("tool", ["pueue", "pueued", "uv"])
+@pytest.mark.parametrize("tool", ["pueue", "pueued", "uv", "gh"])
 def test_data_science_downloads_are_checksum_pinned_and_managed_only(tool):
     pins = cache.build_pins(ROOT)
     defaults, managed = DOCKERFILE.read_text().split("FROM base AS managed\n", 1)
@@ -141,6 +141,14 @@ def test_data_science_downloads_are_checksum_pinned_and_managed_only(tool):
             "install -m 0755 /opt/uv-x86_64-unknown-linux-musl/uv /usr/local/bin/uv"
             in managed
         )
+    elif tool == "gh":
+        upstream = f"https://github.com/cli/cli/releases/download/v{pins['GH_VERSION']}"
+        asset = f"gh_{pins['GH_VERSION']}_linux_amd64.tar.gz"
+        destination = "/opt/campo-gh.tar.gz"
+        mode = ""
+        assert "install -m 0755 /opt/gh /usr/local/bin/gh" in managed
+        assert "paperclip-mcp-server" in managed
+        assert "paperclip-mcp-server" not in defaults
     else:
         upstream = f"https://github.com/Nukesor/pueue/releases/download/v{pins['PUEUE_VERSION']}"
         asset = f"{tool}-x86_64-unknown-linux-musl"

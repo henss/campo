@@ -1,0 +1,7 @@
+{
+  "name": "campo-paperclip-mcp",
+  "private": true,
+  "dependencies": {
+    "@paperclipai/mcp-server": "2026.1221.0"
+  }
+}

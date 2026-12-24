@@ -69,6 +69,9 @@ def image_input_digest(name: str, root: Path) -> str:
     series = Path(series_name)
     entries = (root / series).read_bytes()
     paths = [BUILD_DIR / "build.sh", series.with_name(dockerfile), series]
+    if name == "hermes-managed":
+        mcp_dir = series.with_name("paperclip-mcp")
+        paths.extend([mcp_dir / "package.json", mcp_dir / "package-lock.json"])
     paths.extend(
         series.with_name(patch)
         for patch, *variants in patch_entries(entries)

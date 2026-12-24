@@ -46,6 +46,10 @@ IMAGE_BUILD_PINS = {
         "UV_VERSION",
         "UV_URL",
         "UV_SHA256",
+        "GH_VERSION",
+        "GH_URL",
+        "GH_SHA256",
+        "PAPERCLIP_MCP_VERSION",
     ),
 }
 INPUTS = (

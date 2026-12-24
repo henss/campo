@@ -4,6 +4,10 @@
 
 The owner must approve the first public release.
 
+- Bundle pinned GitHub CLI (`gh` `2.108.0`) and locked `@paperclipai/mcp-server`
+  (`2026.1221.0`) inside the `hermes-managed` container image so fresh connected-host
+  deployments need no extra runtime installs or bind mounts.
+
 - Get a scorecard for a team on Paperclip Cloud that works on GitHub.
   `campo advisory collect` no longer needs Campo labels on the agents or a Git account
   for each agent. It reads names, models, authors and review decisions from Paperclip.

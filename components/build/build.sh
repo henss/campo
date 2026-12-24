@@ -120,13 +120,16 @@ case "$component" in
         checkout "$work/adapter" "$HERMES_ADAPTER_SOURCE" "$HERMES_ADAPTER_REVISION"
         cp -R "$work/adapter/zulip" "$work/adapter/LICENSE" "$context/"
         if [ "$variant" = managed ]; then
+            cp -R "$component_dir/paperclip-mcp" "$context/paperclip-mcp"
             set -- "$@" \
                 --build-arg "PUEUE_URL=$PUEUE_URL" \
                 --build-arg "PUEUE_SHA256=$PUEUE_SHA256" \
                 --build-arg "PUEUED_URL=$PUEUED_URL" \
                 --build-arg "PUEUED_SHA256=$PUEUED_SHA256" \
                 --build-arg "UV_URL=$UV_URL" \
-                --build-arg "UV_SHA256=$UV_SHA256"
+                --build-arg "UV_SHA256=$UV_SHA256" \
+                --build-arg "GH_URL=$GH_URL" \
+                --build-arg "GH_SHA256=$GH_SHA256"
             target=managed
         fi
         # Record the files actually built, not the expected digest in pins.env.
