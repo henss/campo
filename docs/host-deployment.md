@@ -94,8 +94,12 @@ and binds its UI to `127.0.0.1:<port>`.
   Campo also starts an internal `nginx` TLS proxy (`hermes-tls-proxy`, no host ports
   published) backed by a private per-deployment CA mounted into Paperclip via
   `NODE_EXTRA_CA_CERTS`, so Paperclip verifies each gateway over strict TLS at
-  `https://hermes-tls-proxy:<port>`. Set `hermes.internal_tls: false` to opt out. Expose
-  Paperclip alone to your reverse proxy or tunnel.
+  `https://hermes-tls-proxy:<port>`. Set `hermes.internal_tls: false` to opt out.
+  Container mode also provisions two pre-warmed dynamic hiring slots (`hiring:`) with
+  subpath volumes, per-slot `0600` Dashboard tokens, HAProxy `Host` header rewriting,
+  internal TLS routes, and `hire-policy.json` mounted into Paperclip. Set
+  `hiring.enabled: false` to opt out. Expose Paperclip alone to your reverse proxy or
+  tunnel.
 - **Under `runtime: host`:** `hermes.listen_host` stays on `127.0.0.1` by default, so
   Campo opens no extra network interface. On Linux, containers on a Docker bridge reach
   the host via the bridge gateway IP, not host loopback. To let Docker Paperclip call

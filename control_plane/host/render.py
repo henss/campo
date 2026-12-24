@@ -28,8 +28,14 @@ from control_plane.host.hermes_units import (
 from control_plane.host.hermes_units import (
     systemd_unit_name as systemd_unit_name,
 )
+from control_plane.host.hiring import (
+    apply_hire_policy_to_paperclip,
+    hire_tls_upstreams,
+    render_hiring,
+)
 from control_plane.host.internal_tls import (
     INTERNAL_CA_MOUNT_PATH,
+    TlsProxyExtras,
     render_internal_tls,
 )
 from control_plane.host.mcp import render_mcp_servers
@@ -190,6 +196,7 @@ def paperclip_compose(
             server_service["environment"]["NODE_EXTRA_CA_CERTS"] = (
                 INTERNAL_CA_MOUNT_PATH
             )
+        apply_hire_policy_to_paperclip(server_service, config, config.state_dir)
     return compose
 
 
@@ -376,8 +383,12 @@ def render_all(
         f"PAPERCLIP_DB_PASSWORD={db_password}\n"
         f"PAPERCLIP_DATABASE_URL=postgresql://paperclip:{db_password}@db:5432/paperclip\n",
     )
+    net_name = host_network_name(config.name)
+    hire_compose_path, hire_policy_file = render_hiring(config, images, net_name)
     tls_compose_path, tls_ca_cert, internal_hermes_urls = render_internal_tls(
-        config, host_network_name(config.name)
+        config,
+        net_name,
+        extras=TlsProxyExtras(extra_upstreams=hire_tls_upstreams(config)),
     )
 
     compose_path = paperclip_dir / "compose.yaml"
@@ -473,6 +484,8 @@ def render_all(
         "delivery_units": delivery_units,
         "tls_compose": str(tls_compose_path) if tls_compose_path else None,
         "tls_ca_cert": str(tls_ca_cert) if tls_ca_cert else None,
+        "hire_compose": str(hire_compose_path) if hire_compose_path else None,
+        "hire_policy": str(hire_policy_file) if hire_policy_file else None,
         "internal_hermes_urls": internal_hermes_urls,
         "images": images,
     }

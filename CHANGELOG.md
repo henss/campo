@@ -4,6 +4,10 @@
 
 The owner must approve the first public release.
 
+- Automatically provision two isolated dynamic hiring slots on container-mode connected
+  hosts with subpath volumes, per-slot `0600` Dashboard tokens, HAProxy `Host` header
+  rewriting for Hermes Dashboard, internal TLS routes, and `hire-policy.json` mounted
+  into Paperclip (set `hiring.enabled: false` to opt out).
 - Automatically provision a private per-deployment CA and internal `nginx` TLS proxy
   (`hermes-tls-proxy`, with no published host ports) on container-mode connected hosts.
   Configure Paperclip with `NODE_EXTRA_CA_CERTS` so managed `hermes_gateway` agents

@@ -1,11 +1,7 @@
-"""Parse and validate declarative YAML configs for connected Linux host deployments.
+"""Parse and validate declarative YAML configs for connected Linux hosts.
 
-Connected host mode deploys Paperclip (and optional Zulip) alongside per-identity
-Hermes gateways directly on an existing Linux VM without nested sandbox VMs or
-self-hosted Forgejo. Hermes can run either natively as user systemd services
-(`runtime: host`, inheriting host CLIs and tools) or in Docker containers
-(`runtime: container`). Credentials always live in separate `0600` env files or
-environment variables, never inline in YAML.
+Deploys Paperclip (and optional Zulip) alongside per-identity Hermes gateways
+(host systemd or Docker containers). Credentials stay in `0600` env files.
 """
 
 from dataclasses import dataclass, field
@@ -15,6 +11,8 @@ from typing import Any
 from control_plane.common.constants import validate_slug, xdg_state_dir
 from control_plane.common.model_routes import EFFORTS
 from control_plane.common.yaml_io import read_yaml
+from control_plane.host.hiring import HiringConfig as HiringConfig
+from control_plane.host.hiring import parse_hiring_config
 from control_plane.host.mcp import McpServerConfig, parse_mcp_servers
 from control_plane.host.paperclip_tools import (
     DEFAULT_PAPERCLIP_PORT as DEFAULT_PAPERCLIP_PORT,
@@ -37,14 +35,11 @@ from control_plane.host.zulip import (
 
 HERMES_RUNTIMES = ("host", "container")
 GIT_PROVIDER_KINDS = ("none", "github", "forgejo")
-# Standard unprivileged TCP port range so host configs cannot bind privileged
-# system ports (<1024) or invalid port numbers.
+# Standard unprivileged TCP port range.
 MIN_PORT = 1024
 MAX_PORT = 65535
 DEFAULT_HERMES_LISTEN_HOST = "127.0.0.1"
-# Matches Campo's sandbox delivery reconciler cadence (2 minutes): intervals below
-# 1 minute risk overlapping runs or GitHub API rate-limit pressure, while intervals
-# above 60 minutes delay review wakes. Retest against GitHub API quota before lowering.
+# 2 min cadence balances fresh review wakes against API quota.
 MIN_DELIVERY_INTERVAL_MINUTES = 1
 MAX_DELIVERY_INTERVAL_MINUTES = 60
 DEFAULT_DELIVERY_INTERVAL_MINUTES = 2
@@ -89,12 +84,9 @@ class HermesConfig:
     profiles: tuple[HermesProfile, ...]
     listen_host: str = DEFAULT_HERMES_LISTEN_HOST
     image: str | None = None
-    # On by default so connected hosts automatically inherit Campo's reuse-first,
-    # plain-English, and four-lens review discipline plus native Hermes skills;
-    # set false only when an operator supplies external rule files instead.
+    # See control_plane/host/practices.py for default Campo rules/skills.
     include_campo_rules: bool = True
-    # On by default for `runtime: container` so Paperclip verifies managed
-    # `hermes_gateway` agents over strict TLS without manual proxy setup.
+    # Strict TLS proxy for container-mode Paperclip -> Hermes verification.
     internal_tls: bool = True
 
 
@@ -131,13 +123,13 @@ class HostConfig:  # pylint: disable=too-many-instance-attributes
     zulip: ZulipConfig = field(default_factory=ZulipConfig)
     git_provider: GitProviderConfig = field(default_factory=GitProviderConfig)
     delivery: DeliveryConfig = field(default_factory=DeliveryConfig)
+    hiring: HiringConfig = field(default_factory=HiringConfig)
 
 
 def _mapping(value: Any, allowed: set[str], label: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{label} must be a mapping")
-    extra = sorted(set(value) - allowed)
-    if extra:
+    if extra := sorted(set(value) - allowed):
         raise ValueError(f"{label} has unknown keys: {', '.join(extra)}")
     return value
 
@@ -454,6 +446,7 @@ def load(path: Path) -> HostConfig:
             "zulip",
             "git_provider",
             "delivery",
+            "hiring",
         },
         "host config",
     )
@@ -484,6 +477,13 @@ def load(path: Path) -> HostConfig:
     delivery = _parse_delivery(data.get("delivery"), base_dir)
     if delivery.enabled and git_provider.kind == "none":
         raise ValueError("delivery.enabled requires git_provider.kind to be configured")
+    hiring = parse_hiring_config(
+        data.get("hiring"),
+        base_dir,
+        runtime=hermes.runtime,
+        paperclip_port=paperclip.port,
+        profile_ports={p.port for p in hermes.profiles},
+    )
     return HostConfig(
         name=name,
         state_dir=state_dir,
@@ -494,4 +494,5 @@ def load(path: Path) -> HostConfig:
         zulip=zulip,
         git_provider=git_provider,
         delivery=delivery,
+        hiring=hiring,
     )

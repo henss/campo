@@ -141,3 +141,14 @@ delivery:
   # interval_minutes: 2
   # routing_file: ~/.config/campo/routing.json
   # env_file: ~/.config/campo/delivery.env
+
+# Dynamic hiring slots: enabled automatically with 2 isolated worker slots on
+# container-mode hosts (set enabled: false to opt out). Slots stay least-privilege
+# with no PAPERCLIP_API_KEY or GitHub token mounted by default.
+# hiring:
+#   enabled: true
+#   slots: 2
+#   base_gateway_port: 8650
+#   base_dashboard_port: 9150
+#   # model_env_file: ~/.config/campo/hire-worker-model.env
+#   # task_bridge_dir: ~/.local/state/campo/hosts/dev-vm/task-helper
