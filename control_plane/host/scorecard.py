@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from control_plane.advisory.scorecard import aggregate, render_table
+from control_plane.common.constants import CheckResult
 from control_plane.common.yaml_io import atomic_write_text
 from control_plane.systemd import ServiceSpec, TimerSpec, render_service, render_timer
 
@@ -433,6 +434,36 @@ def refresh_scorecard(args: argparse.Namespace) -> dict[str, Any]:
         zulip_url=args.public_zulip_url,
     )
     return scorecard
+
+
+def doctor_scorecard(config: HostConfig) -> list[CheckResult]:
+    """Verify scorecard env file (if set) and initialized output JSON."""
+    if not config.scorecard.enabled:
+        return []
+    checks: list[CheckResult] = []
+    if config.scorecard.env_file is not None:
+        sc_env_ok = config.scorecard.env_file.is_file()
+        checks.append(
+            CheckResult(
+                "scorecard",
+                f"env file ({config.scorecard.env_file.name})",
+                sc_env_ok,
+                "present" if sc_env_ok else f"missing ({config.scorecard.env_file})",
+                "" if sc_env_ok else "Create the 0600 env file with API tokens.",
+            )
+        )
+    out_dir = scorecard_output_dir(config)
+    out_ok = (out_dir / "scorecard.json").is_file()
+    checks.append(
+        CheckResult(
+            "scorecard",
+            f"output ({out_dir})",
+            out_ok,
+            "ready" if out_ok else f"missing ({out_dir / 'scorecard.json'})",
+            "" if out_ok else "Run `campo host apply` to initialize scorecard files.",
+        )
+    )
+    return checks
 
 
 def main(argv: list[str] | None = None) -> None:

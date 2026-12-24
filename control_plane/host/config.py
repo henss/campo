@@ -19,9 +19,7 @@ from control_plane.host.mcp import McpServerConfig, parse_mcp_servers
 from control_plane.host.paperclip_tools import (
     DEFAULT_PAPERCLIP_PORT as DEFAULT_PAPERCLIP_PORT,
 )
-from control_plane.host.paperclip_tools import (
-    PaperclipConfig as PaperclipConfig,
-)
+from control_plane.host.paperclip_tools import PaperclipConfig as PaperclipConfig
 from control_plane.host.paperclip_tools import (
     ProfilePaperclipConfig as ProfilePaperclipConfig,
 )
@@ -29,18 +27,10 @@ from control_plane.host.paperclip_tools import (
     parse_paperclip_config,
     parse_profile_paperclip,
 )
-from control_plane.host.scorecard import (
-    ScorecardConfig as ScorecardConfig,
-)
-from control_plane.host.scorecard import (
-    parse_scorecard_config,
-)
-from control_plane.host.zulip import (
-    ProfileZulipConfig as ProfileZulipConfig,
-)
-from control_plane.host.zulip import (
-    ZulipConfig as ZulipConfig,
-)
+from control_plane.host.scorecard import ScorecardConfig as ScorecardConfig
+from control_plane.host.scorecard import parse_scorecard_config
+from control_plane.host.zulip import ProfileZulipConfig as ProfileZulipConfig
+from control_plane.host.zulip import ZulipConfig as ZulipConfig
 from control_plane.host.zulip import (
     parse_profile_zulip,
     parse_zulip_config,

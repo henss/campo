@@ -19,7 +19,7 @@ from control_plane.host.paperclip_tools import (
     resolve_tool_preset,
 )
 from control_plane.host.render import pinned_images, render_all
-from control_plane.host.scorecard import scorecard_output_dir
+from control_plane.host.scorecard import doctor_scorecard
 from control_plane.host.zulip_paperclip import (
     doctor_paperclip_zulip,
     sync_host_zulip_if_configured,
@@ -230,35 +230,7 @@ def run_doctor(config: HostConfig) -> list[CheckResult]:
                     else "Create the routing JSON file referenced by delivery.routing_file.",
                 )
             )
-    if config.scorecard.enabled:
-        if config.scorecard.env_file is not None:
-            sc_env_ok = config.scorecard.env_file.is_file()
-            results.append(
-                CheckResult(
-                    "scorecard",
-                    f"env file ({config.scorecard.env_file.name})",
-                    sc_env_ok,
-                    "present"
-                    if sc_env_ok
-                    else f"missing ({config.scorecard.env_file})",
-                    ""
-                    if sc_env_ok
-                    else "Create the 0600 env file with Paperclip and Git host tokens.",
-                )
-            )
-        out_dir = scorecard_output_dir(config)
-        out_ok = (out_dir / "scorecard.json").is_file()
-        results.append(
-            CheckResult(
-                "scorecard",
-                f"output ({out_dir})",
-                out_ok,
-                "ready" if out_ok else f"missing ({out_dir / 'scorecard.json'})",
-                ""
-                if out_ok
-                else "Run `campo host apply` to initialize scorecard output files.",
-            )
-        )
+    results.extend(doctor_scorecard(config))
     return results
 
 
