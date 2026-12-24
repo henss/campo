@@ -105,6 +105,11 @@ zulip:
   enabled: false
   # ingress: paperclip
   # url: https://zulip.example.internal
+  # Optional internal URL reachable by Paperclip and `campo host doctor` without
+  # going through an external SSO proxy (such as Cloudflare Access):
+  # internal_url: https://zulip.internal.local
+  # Optional shared default stream names documented for operator/bot setup:
+  # default_streams: [general, engineering]
   # chatmode: oncall
   # dm_policy: allowlist
   # allow_agent_mentions: true  # enabled by default for both ingress modes

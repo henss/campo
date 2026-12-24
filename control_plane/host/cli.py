@@ -40,6 +40,51 @@ def _http_health(url: str) -> tuple[bool, str]:
         return False, str(exc)
 
 
+def _is_sso_gate(status: int, headers: Any) -> bool:
+    """Return True when an HTTPS endpoint responds with an external SSO gate."""
+    if status == 403 and headers is not None:
+        lower = {str(k).lower(): str(v).lower() for k, v in headers.items()}
+        if (
+            "cf-access-domain" in lower
+            or "cf-mitigated" in lower
+            or "cloudflareaccess" in lower.get("www-authenticate", "")
+            or "cloudflareaccess.com" in lower.get("location", "")
+        ):
+            return True
+    if status in (301, 302, 303, 307, 308, 401) and headers is not None:
+        location = str(headers.get("Location") or headers.get("location") or "").lower()
+        if any(
+            marker in location
+            for marker in (
+                "cloudflareaccess.com",
+                "/cdn-cgi/access/login",
+                "accounts.google.com",
+            )
+        ):
+            return True
+    return False
+
+
+def _zulip_health(url: str, *, internal: bool) -> tuple[bool, str]:
+    if internal:
+        return _http_health(url)
+    try:
+        with urllib.request.urlopen(url, timeout=PROBE_TIMEOUT_SECONDS) as resp:  # noqa: S310 -- configured Zulip health check
+            body = resp.read().decode("utf-8", errors="replace")
+            if resp.status == 200:
+                return True, f"HTTP 200 ({body[:60].strip() or 'ok'})"
+            return False, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as exc:
+        if url.startswith("https://") and _is_sso_gate(exc.code, exc.headers):
+            return (
+                True,
+                f"HTTP {exc.code} behind external SSO (set zulip.internal_url to probe directly)",
+            )
+        return False, f"HTTP {exc.code}"
+    except (urllib.error.URLError, OSError) as exc:
+        return False, str(exc)
+
+
 def _tcp_open(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=PROBE_TIMEOUT_SECONDS):
@@ -175,8 +220,16 @@ def run_doctor(config: HostConfig) -> list[CheckResult]:
         )
     results.extend(_doctor_paperclip_profiles(config))
     if config.zulip.enabled:
-        z_url = f"{config.zulip.url}/api/v1/server_settings"
+        base_url = config.zulip.internal_url or config.zulip.url
+        z_url = f"{base_url}/api/v1/server_settings"
         z_ok, z_detail = _http_health(z_url)
+        if (
+            not z_ok
+            and config.zulip.internal_url is None
+            and z_url.startswith("https://")
+            and z_detail.startswith(("HTTP 403", "HTTP 401", "HTTP 30"))
+        ):
+            z_ok, z_detail = _zulip_health(z_url, internal=False)
         results.append(
             CheckResult(
                 "zulip",
@@ -297,6 +350,11 @@ def _plan_payload(config: HostConfig) -> dict[str, Any]:
             "enabled": config.zulip.enabled,
             "ingress": config.zulip.ingress,
             "url": config.zulip.url,
+            **(
+                {"internal_url": config.zulip.internal_url}
+                if config.zulip.internal_url is not None
+                else {}
+            ),
         },
         "git_provider": {
             "kind": config.git_provider.kind,

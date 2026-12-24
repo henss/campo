@@ -36,6 +36,8 @@ HOST_ZULIP_KEYS = frozenset(
         "enabled",
         "ingress",
         "url",
+        "internal_url",
+        "default_streams",
         "streams",
         "allowed_users",
         "dm_policy",
@@ -73,6 +75,11 @@ class ZulipConfig:  # pylint: disable=too-many-instance-attributes
     # issue writes audited and safe; set `hermes` for legacy direct plugin polling.
     ingress: str = "paperclip"
     url: str = ""
+    # Optional internal origin reachable by Paperclip and `campo host doctor` without
+    # traversing an external SSO proxy such as Cloudflare Access.
+    internal_url: str | None = None
+    # Streams shared across both ingress modes for bot setup and operator guidance.
+    default_streams: tuple[str, ...] = ()
     streams: tuple[str, ...] = ()
     allowed_users: tuple[str, ...] = ()
     dm_policy: str = "allowlist"
@@ -191,10 +198,21 @@ def parse_zulip_config(raw: Any) -> ZulipConfig:
     url = _single_line(data.get("url"), "zulip.url").rstrip("/")
     if not url.startswith(("http://", "https://")):
         raise ValueError("zulip.url must start with http:// or https://")
+    internal_url: str | None = None
+    if "internal_url" in data and data["internal_url"] is not None:
+        internal_url = _single_line(data["internal_url"], "zulip.internal_url").rstrip(
+            "/"
+        )
+        if not internal_url.startswith(("http://", "https://")):
+            raise ValueError("zulip.internal_url must start with http:// or https://")
     return ZulipConfig(
         enabled=True,
         ingress=ingress,
         url=url,
+        internal_url=internal_url,
+        default_streams=_stream_list(
+            data.get("default_streams", []), "zulip.default_streams"
+        ),
         streams=_stream_list(data.get("streams", []), "zulip.streams"),
         allowed_users=_email_list(data.get("allowed_users", []), "zulip.allowed_users"),
         dm_policy=_choice(

@@ -4,6 +4,12 @@
 
 The owner must approve the first public release.
 
+- Simplify connected-host Zulip setup: add `zulip.internal_url` (used by Paperclip
+  `/setup` and `campo host doctor` to avoid external SSO proxies) and
+  `zulip.default_streams`, accept a board `PAPERCLIP_API_KEY` alongside owner
+  email/password when syncing Paperclip chat endpoints, and recognize Cloudflare Access
+  / SSO responses in `campo host doctor`.
+
 - Get a scorecard for a team on Paperclip Cloud that works on GitHub.
   `campo advisory collect` no longer needs Campo labels on the agents or a Git account
   for each agent. It reads names, models, authors and review decisions from Paperclip.
