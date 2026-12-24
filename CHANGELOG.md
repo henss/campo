@@ -4,6 +4,11 @@
 
 The owner must approve the first public release.
 
+- Turn on the connected-host quality and cost scorecard timer (every 15 minutes) by
+  default when your config sets a Git repository and Paperclip `company_id`. Write JSON,
+  text, and escaped HTML views plus a simple landing page under `<state_dir>/web`.
+  Default `--as-of` in `campo advisory scorecard` to the current UTC time.
+
 - Get a scorecard for a team on Paperclip Cloud that works on GitHub.
   `campo advisory collect` no longer needs Campo labels on the agents or a Git account
   for each agent. It reads names, models, authors and review decisions from Paperclip.

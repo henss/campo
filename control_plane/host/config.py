@@ -29,6 +29,12 @@ from control_plane.host.paperclip_tools import (
     parse_paperclip_config,
     parse_profile_paperclip,
 )
+from control_plane.host.scorecard import (
+    ScorecardConfig as ScorecardConfig,
+)
+from control_plane.host.scorecard import (
+    parse_scorecard_config,
+)
 from control_plane.host.zulip import (
     ProfileZulipConfig as ProfileZulipConfig,
 )
@@ -131,6 +137,7 @@ class HostConfig:  # pylint: disable=too-many-instance-attributes
     zulip: ZulipConfig = field(default_factory=ZulipConfig)
     git_provider: GitProviderConfig = field(default_factory=GitProviderConfig)
     delivery: DeliveryConfig = field(default_factory=DeliveryConfig)
+    scorecard: ScorecardConfig = field(default_factory=ScorecardConfig)
 
 
 def _mapping(value: Any, allowed: set[str], label: str) -> dict[str, Any]:
@@ -442,6 +449,7 @@ def load(path: Path) -> HostConfig:
             "zulip",
             "git_provider",
             "delivery",
+            "scorecard",
         },
         "host config",
     )
@@ -478,6 +486,13 @@ def load(path: Path) -> HostConfig:
     delivery = _parse_delivery(data.get("delivery"), base_dir)
     if delivery.enabled and git_provider.kind == "none":
         raise ValueError("delivery.enabled requires git_provider.kind to be configured")
+    scorecard = parse_scorecard_config(
+        data.get("scorecard"),
+        base_dir,
+        paperclip=paperclip,
+        git_provider=git_provider,
+        delivery=delivery,
+    )
     return HostConfig(
         name=name,
         state_dir=state_dir,
@@ -488,4 +503,5 @@ def load(path: Path) -> HostConfig:
         zulip=zulip,
         git_provider=git_provider,
         delivery=delivery,
+        scorecard=scorecard,
     )

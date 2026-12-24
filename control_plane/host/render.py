@@ -26,6 +26,13 @@ from control_plane.host.paperclip_tools import (
     render_paperclip_mcp_entry,
 )
 from control_plane.host.practices import compose_soul, write_host_skills
+from control_plane.host.scorecard import (
+    scorecard_service_name,
+    scorecard_service_unit,
+    scorecard_timer_name,
+    scorecard_timer_unit,
+    write_initial_web_assets,
+)
 from control_plane.host.zulip import profile_zulip_env
 from control_plane.systemd import ServiceSpec, render_service
 
@@ -302,6 +309,22 @@ def hermes_container_compose(
     return {"services": services}
 
 
+def _render_scorecard_assets(
+    config: HostConfig, unit_dir: Path, repo_root: Path
+) -> tuple[list[str], Path | None]:
+    if not config.scorecard.enabled:
+        return [], None
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    web_dir = write_initial_web_assets(config)
+    sc_svc = scorecard_service_name(config.name)
+    sc_tmr = scorecard_timer_name(config.name)
+    (unit_dir / sc_svc).write_text(
+        scorecard_service_unit(config, repo_root), encoding="utf-8"
+    )
+    (unit_dir / sc_tmr).write_text(scorecard_timer_unit(config), encoding="utf-8")
+    return [sc_svc, sc_tmr], web_dir
+
+
 def render_all(
     config: HostConfig,
     *,
@@ -403,6 +426,8 @@ def render_all(
         (unit_dir / tmr_name).write_text(delivery_timer_unit(config), encoding="utf-8")
         delivery_units.extend([svc_name, tmr_name])
 
+    scorecard_units, web_dir = _render_scorecard_assets(config, unit_dir, repo_root)
+
     return {
         "state_dir": str(config.state_dir),
         "paperclip_compose": str(compose_path),
@@ -411,5 +436,7 @@ def render_all(
         "skills_dir": str(skills_root) if skills_root else None,
         "systemd_units": units,
         "delivery_units": delivery_units,
+        "scorecard_units": scorecard_units,
+        "web_dir": str(web_dir) if web_dir else None,
         "images": images,
     }

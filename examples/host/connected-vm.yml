@@ -133,3 +133,12 @@ delivery:
   # interval_minutes: 2
   # routing_file: ~/.config/campo/routing.json
   # env_file: ~/.config/campo/delivery.env
+
+# Quality and cost scorecard timer: enabled automatically when git_provider.repository
+# and paperclip.company_id are set (set enabled: false to opt out). Refreshes JSON,
+# text, HTML scorecard views, and a simple landing page under <state_dir>/web.
+# scorecard:
+#   enabled: true
+#   interval_minutes: 15
+#   # env_file: ~/.config/campo/delivery.env
+#   # output_dir: ~/.local/state/campo/hosts/dev-vm/web

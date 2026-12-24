@@ -9,7 +9,7 @@ arithmetic; floats never enter a cost total.
 
 import argparse
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, localcontext
 from pathlib import Path
 from statistics import median
@@ -286,12 +286,14 @@ def main(argv: list[str] | None = None) -> None:
         "bundles", type=Path, help="JSON list of complete trace bundles"
     )
     parser.add_argument(
-        "--as-of", required=True, help="snapshot timestamp with UTC offset"
+        "--as-of",
+        default=None,
+        help="snapshot timestamp with UTC offset (defaults to current UTC time)",
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     args = parser.parse_args(argv)
     try:
-        as_of = _moment(args.as_of)
+        as_of = _moment(args.as_of) if args.as_of else datetime.now(UTC)
         if as_of is None:
             raise ValueError("invalid timestamp")
         scorecard = aggregate(

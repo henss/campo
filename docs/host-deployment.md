@@ -127,6 +127,12 @@ operating discipline onto the VM alongside Paperclip and Hermes:
   Paperclip `company_id`, `project_id`, `reviewer_pool`, and a `0600` `env_file` to
   install `campo-delivery-<name>.timer` (every two minutes by default). It runs
   pull-request review sync and role-pool routing against your configured `git_provider`.
+- **Quality and cost scorecard timer (`scorecard:`):** Campo turns on
+  `campo-scorecard-<name>.timer` (every 15 minutes) automatically when your config sets
+  `git_provider.repository` and `paperclip.company_id` (set `scorecard.enabled: false`
+  to opt out). Each run writes `scorecard.json`, `scorecard.txt`, `scorecard.html`, and
+  `score-snapshot.json` into `<state_dir>/web` alongside a simple `index.html` landing
+  page linking Paperclip, Zulip, and the scorecard.
 - **Target repositories:** Copy `examples/repository/` (`AGENTS.md`, `GLOSSARY.md`,
   `.vale.ini`, `.github/pull_request_template.md`, and `.github/workflows/`) into the
   project repositories your VM team works on.
