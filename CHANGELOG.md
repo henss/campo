@@ -4,6 +4,12 @@
 
 The owner must approve the first public release.
 
+- Automatically provision a private per-deployment CA and internal `nginx` TLS proxy
+  (`hermes-tls-proxy`, with no published host ports) on container-mode connected hosts.
+  Configure Paperclip with `NODE_EXTRA_CA_CERTS` so managed `hermes_gateway` agents
+  verify over strict TLS (`https://hermes-tls-proxy:<port>`); set
+  `hermes.internal_tls: false` to opt out.
+
 - Get a scorecard for a team on Paperclip Cloud that works on GitHub.
   `campo advisory collect` no longer needs Campo labels on the agents or a Git account
   for each agent. It reads names, models, authors and review decisions from Paperclip.

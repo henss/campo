@@ -430,6 +430,15 @@ def test_apply_live_invokes_hermes_compose_for_container_runtime(
             "-d",
             "--wait",
         ],
+        [
+            "/usr/bin/docker",
+            "compose",
+            "-f",
+            rendered["tls_compose"],
+            "up",
+            "-d",
+            "--wait",
+        ],
     ]
 
     monkeypatch.setattr(shutil, "which", lambda _name: None)

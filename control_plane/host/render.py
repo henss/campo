@@ -19,6 +19,19 @@ from control_plane.host.delivery import (
     delivery_timer_name,
     delivery_timer_unit,
 )
+from control_plane.host.hermes_units import (
+    git_identity_env as _git_identity_env,
+)
+from control_plane.host.hermes_units import (
+    hermes_systemd_unit as _render_hermes_systemd_unit,
+)
+from control_plane.host.hermes_units import (
+    systemd_unit_name as systemd_unit_name,
+)
+from control_plane.host.internal_tls import (
+    INTERNAL_CA_MOUNT_PATH,
+    render_internal_tls,
+)
 from control_plane.host.mcp import render_mcp_servers
 from control_plane.host.paperclip_tools import (
     PaperclipConfig,
@@ -27,7 +40,6 @@ from control_plane.host.paperclip_tools import (
 )
 from control_plane.host.practices import compose_soul, write_host_skills
 from control_plane.host.zulip import profile_zulip_env
-from control_plane.systemd import ServiceSpec, render_service
 
 CONTAINER_SKILLS_DIR = "/opt/campo-skills"
 # Matches Campo's sandbox worker safety limits (control_plane/sandbox/worker_limits.py
@@ -59,18 +71,12 @@ def host_network_name(host_name: str) -> str:
     return f"campo-host-{host_name}"
 
 
-def _git_identity_env(profile: HermesProfile) -> dict[str, str]:
-    if profile.git is None:
-        return {}
-    return {
-        "GIT_AUTHOR_NAME": profile.git.name,
-        "GIT_COMMITTER_NAME": profile.git.name,
-        "GIT_AUTHOR_EMAIL": profile.git.email,
-        "GIT_COMMITTER_EMAIL": profile.git.email,
-    }
-
-
-def paperclip_compose(config: HostConfig, images: dict[str, str]) -> dict[str, Any]:
+def paperclip_compose(
+    config: HostConfig,
+    images: dict[str, str],
+    *,
+    ca_cert_path: Path | None = None,
+) -> dict[str, Any]:
     """Build Paperclip Docker Compose referencing host.docker.internal for host Hermes."""
     port = config.paperclip.port
     image = config.paperclip.image or images["paperclip"]
@@ -177,6 +183,13 @@ def paperclip_compose(config: HostConfig, images: dict[str, str]) -> dict[str, A
             "default": {},
             "campo_host": {"name": host_network_name(config.name)},
         }
+        if ca_cert_path is not None:
+            server_service["volumes"].append(
+                f"{ca_cert_path}:{INTERNAL_CA_MOUNT_PATH}:ro"
+            )
+            server_service["environment"]["NODE_EXTRA_CA_CERTS"] = (
+                INTERNAL_CA_MOUNT_PATH
+            )
     return compose
 
 
@@ -241,10 +254,6 @@ def _zulip_env_map(config: HostConfig, profile: HermesProfile) -> dict[str, str]
     return resolved if resolved else {"ZULIP_SITE": config.zulip.url}
 
 
-def systemd_unit_name(host_name: str, profile_id: str) -> str:
-    return f"campo-hermes-{host_name}-{profile_id}.service"
-
-
 def hermes_systemd_unit(
     config: HostConfig,
     profile: HermesProfile,
@@ -252,46 +261,12 @@ def hermes_systemd_unit(
     gateway_env: Path,
 ) -> str:
     """Render a user systemd unit for one native host Hermes identity."""
-    environment = [
-        ("HERMES_HOME", str(profile_dir)),
-        ("API_SERVER_HOST", config.hermes.listen_host),
-        ("API_SERVER_PORT", str(profile.port)),
-        ("PAPERCLIP_API_URL", _paperclip_api_url(config.paperclip, "host")),
-    ]
-    for key, value in profile_paperclip_env(
-        config.paperclip, profile.paperclip
-    ).items():
-        environment.append((key, value))
-    for key, value in _zulip_env_map(config, profile).items():
-        environment.append((key, value))
-    for key, value in _git_identity_env(profile).items():
-        environment.append((key, value))
-    env_files = [str(gateway_env)]
-    if profile.env_file is not None:
-        env_files.append(f"-{profile.env_file}")
-    # Systemd requires an absolute path in ExecStart; wrap bare command names with
-    # /usr/bin/env so the unit passes `systemd-analyze verify` while resolving PATH.
-    exe = config.hermes.executable
-    exec_start = (
-        f"{exe} gateway run"
-        if Path(exe).is_absolute()
-        else f"/usr/bin/env {exe} gateway run"
-    )
-    return render_service(
-        ServiceSpec(
-            description=(
-                f"Campo Hermes identity {profile.name} ({config.name}/{profile.id})"
-            ),
-            service_type="simple",
-            after=("network-online.target",),
-            working_directory=profile_dir,
-            environment=tuple(environment),
-            environment_files=tuple(env_files),
-            exec_start=exec_start,
-            restart="on-failure",
-            restart_sec=5,
-            wanted_by="default.target",
-        )
+    return _render_hermes_systemd_unit(
+        config,
+        profile,
+        profile_dir,
+        gateway_env,
+        zulip_env=_zulip_env_map(config, profile),
     )
 
 
@@ -401,9 +376,16 @@ def render_all(
         f"PAPERCLIP_DB_PASSWORD={db_password}\n"
         f"PAPERCLIP_DATABASE_URL=postgresql://paperclip:{db_password}@db:5432/paperclip\n",
     )
+    tls_compose_path, tls_ca_cert, internal_hermes_urls = render_internal_tls(
+        config, host_network_name(config.name)
+    )
+
     compose_path = paperclip_dir / "compose.yaml"
     compose_path.write_text(
-        yaml.safe_dump(paperclip_compose(config, images), sort_keys=False),
+        yaml.safe_dump(
+            paperclip_compose(config, images, ca_cert_path=tls_ca_cert),
+            sort_keys=False,
+        ),
         encoding="utf-8",
     )
 
@@ -489,5 +471,8 @@ def render_all(
         "skills_dir": str(skills_root) if skills_root else None,
         "systemd_units": units,
         "delivery_units": delivery_units,
+        "tls_compose": str(tls_compose_path) if tls_compose_path else None,
+        "tls_ca_cert": str(tls_ca_cert) if tls_ca_cert else None,
+        "internal_hermes_urls": internal_hermes_urls,
         "images": images,
     }

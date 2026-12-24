@@ -42,8 +42,10 @@ hermes:
   # "host" runs each identity as a Linux user systemd service that inherits existing
   # host CLIs, MCP servers, and signed-in model subscriptions.
   # Switch to "container" to run each identity inside the pinned GHCR hermes-managed
-  # Docker image instead.
+  # Docker image instead. Container mode automatically provisions a private CA and
+  # internal nginx TLS proxy (set internal_tls: false to opt out).
   runtime: host
+  # internal_tls: true
   executable: hermes
   # Defaults to 127.0.0.1 so no extra network interface is exposed. If containerized
   # Paperclip reaches native host Hermes over the Linux Docker bridge, set this to

@@ -90,8 +90,12 @@ and binds its UI to `127.0.0.1:<port>`.
   bridge network (`campo-host-<name>`) joining the Paperclip server (aliased as
   `paperclip`) and each Hermes container (`hermes-<id>`). Paperclip's PostgreSQL
   database stays on Paperclip's private `default` network so agents can't reach it.
-  Hermes calls `http://paperclip:<port>`, and Paperclip registers each gateway at
-  `http://hermes-<id>:<port>`. Expose Paperclip alone to your reverse proxy or tunnel.
+  Hermes calls `http://paperclip:<port>`. By default (`hermes.internal_tls: true`),
+  Campo also starts an internal `nginx` TLS proxy (`hermes-tls-proxy`, no host ports
+  published) backed by a private per-deployment CA mounted into Paperclip via
+  `NODE_EXTRA_CA_CERTS`, so Paperclip verifies each gateway over strict TLS at
+  `https://hermes-tls-proxy:<port>`. Set `hermes.internal_tls: false` to opt out. Expose
+  Paperclip alone to your reverse proxy or tunnel.
 - **Under `runtime: host`:** `hermes.listen_host` stays on `127.0.0.1` by default, so
   Campo opens no extra network interface. On Linux, containers on a Docker bridge reach
   the host via the bridge gateway IP, not host loopback. To let Docker Paperclip call
