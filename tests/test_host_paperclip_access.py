@@ -177,9 +177,7 @@ def test_render_wires_role_scoped_paperclip_mcp_and_env(
     )
 
     expected_url = (
-        "http://127.0.0.1:3100"
-        if runtime == "host"
-        else "http://host.docker.internal:3100"
+        "http://127.0.0.1:3100" if runtime == "host" else "http://paperclip:3100"
     )
     lead_pc = lead_cfg["mcp_servers"]["paperclip"]
     assert lead_pc["command"] == "paperclip-mcp-server"

@@ -75,21 +75,44 @@ Set `hermes.runtime` in your host YAML to pick how Hermes runs:
   (`config.yaml`, `SOUL.md`, and `0600` `gateway.env`). Each identity keeps its own
   model and state while sharing host CLIs and MCP servers.
 - **`runtime: container`:** Writes `hermes/compose.yaml` using the pinned
-  `ghcr.io/henss/campo/hermes-managed` image and mounts each profile at `/opt/data`.
-  Pick this for container filesystem bounds and uniform image upgrades.
+  `ghcr.io/henss/campo/hermes-managed` image, mounts each profile at `/opt/data`, maps
+  the container's `hermes` UID/GID to the host profile directory owner so non-root
+  operators keep access across upgrades, and applies per-container safety limits
+  (`1536m` memory, `512` PIDs, and `no-new-privileges:true`). Pick this for container
+  filesystem bounds and uniform image upgrades.
 
-## Reaching native host Hermes from Docker Paperclip
+## Connecting Paperclip, Hermes, and subscriptions
 
 Paperclip runs in Docker Compose with `extra_hosts: [host.docker.internal:host-gateway]`
 and binds its UI to `127.0.0.1:<port>`.
 
-By default, `hermes.listen_host` stays on `127.0.0.1`, so Campo opens no extra network
-interface. On Linux, containers on a Docker bridge reach the host via the bridge gateway
-IP, not host loopback. To let Docker Paperclip call native host Hermes:
+- **Under `runtime: container`:** `./campo host apply` creates a shared internal Docker
+  bridge network (`campo-host-<name>`) joining the Paperclip server (aliased as
+  `paperclip`) and each Hermes container (`hermes-<id>`). Paperclip's PostgreSQL
+  database stays on Paperclip's private `default` network so agents can't reach it.
+  Hermes calls `http://paperclip:<port>`, and Paperclip registers each gateway at
+  `http://hermes-<id>:<port>`. Expose Paperclip alone to your reverse proxy or tunnel.
+- **Under `runtime: host`:** `hermes.listen_host` stays on `127.0.0.1` by default, so
+  Campo opens no extra network interface. On Linux, containers on a Docker bridge reach
+  the host via the bridge gateway IP, not host loopback. To let Docker Paperclip call
+  native host Hermes, set `hermes.listen_host` to your Linux Docker bridge gateway IP
+  (such as `172.17.0.1`) rather than `0.0.0.0` on a shared or public VM.
 
-- Set `hermes.listen_host` to your Linux Docker bridge gateway IP (such as `172.17.0.1`)
-  to let bridge containers reach the port.
-- Avoid `hermes.listen_host: 0.0.0.0` on a VM with a public or shared network interface.
+For subscription-backed agents in `runtime: container`:
+
+- **Claude subscription:** use `provider: claude-subscription-directsdk-experimental`
+  and put `CLAUDE_CODE_OAUTH_TOKEN=<token>` inside that profile's `0600` `env_file`. The
+  pinned `hermes-managed` image bundles the Claude Code CLI and DirectSDK plugin.
+- **OpenAI Codex subscription:** use `provider: openai-codex` and sign in inside that
+  profile's private `0700` `HERMES_HOME` directory (its `auth.json` stays isolated from
+  every other agent).
+- **Per-agent Git identity:** set `git: { name: "...", email: "..." }` on a profile to
+  inject `GIT_AUTHOR_*` and `GIT_COMMITTER_*` into both host systemd units and container
+  Compose services.
+
+`./campo host doctor` checks that every configured profile `env_file` exists with mode
+`0600`, and verifies `CLAUDE_CODE_OAUTH_TOKEN` exists for Claude subscription profiles
+without printing secret values.
 
 ## Connecting an external Git host
 

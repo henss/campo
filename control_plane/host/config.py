@@ -71,6 +71,12 @@ class ModelBinding:
 
 
 @dataclass(frozen=True)
+class GitIdentity:
+    name: str
+    email: str
+
+
+@dataclass(frozen=True)
 class HermesProfile:  # pylint: disable=too-many-instance-attributes
     id: str
     name: str
@@ -80,6 +86,7 @@ class HermesProfile:  # pylint: disable=too-many-instance-attributes
     model_key: str | None = None
     instructions: str = ""
     env_file: Path | None = None
+    git: GitIdentity | None = None
     mcp_servers: dict[str, McpServerConfig] = field(default_factory=dict)
     zulip: ProfileZulipConfig | None = None
     paperclip: ProfilePaperclipConfig | None = None
@@ -221,6 +228,15 @@ def _resolve_profile_model(
     return _parse_model(raw_model, f"{label}.model"), None
 
 
+def _parse_profile_git(raw: Any, label: str) -> GitIdentity | None:
+    if raw is None:
+        return None
+    data = _mapping(raw, {"name", "email"}, label)
+    name = _text(data.get("name"), f"{label}.name")
+    email = _text(data.get("email"), f"{label}.email")
+    return GitIdentity(name=name, email=email)
+
+
 def _parse_profiles(
     raw: Any,
     base_dir: Path,
@@ -244,6 +260,7 @@ def _parse_profiles(
                 "model",
                 "instructions",
                 "env_file",
+                "git",
                 "mcp_servers",
                 "zulip",
                 "paperclip",
@@ -288,6 +305,7 @@ def _parse_profiles(
                 model_key=model_key,
                 instructions=instructions.strip(),
                 env_file=env_file,
+                git=_parse_profile_git(data.get("git"), f"{label}.git"),
                 mcp_servers=mcp_servers,
                 zulip=parse_profile_zulip(
                     data.get("zulip"), f"{label}.zulip", base_dir

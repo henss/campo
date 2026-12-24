@@ -30,102 +30,158 @@ from control_plane.host.zulip import profile_zulip_env
 from control_plane.systemd import ServiceSpec, render_service
 
 CONTAINER_SKILLS_DIR = "/opt/campo-skills"
+# Matches Campo's sandbox worker safety limits (control_plane/sandbox/worker_limits.py
+# and components/agent-runtime/hermes/hire/worker.compose.yml) so a runaway agent cannot
+# exhaust a shared cloud VM's memory or process table. Retest under concurrent builds or
+# browser checks before lowering these defaults.
+CONTAINER_MEM_LIMIT = "1536m"
+CONTAINER_PIDS_LIMIT = 512
+MIN_CONTAINER_ID = 1
+MAX_CONTAINER_ID = 65534
+
+
+def _profile_host_ids(profile_dir: Path) -> tuple[int, int] | None:
+    if profile_dir.exists():
+        info = profile_dir.stat()
+        uid, gid = info.st_uid, info.st_gid
+    else:
+        uid, gid = os.getuid(), os.getgid()
+    if (
+        MIN_CONTAINER_ID <= uid <= MAX_CONTAINER_ID
+        and MIN_CONTAINER_ID <= gid <= MAX_CONTAINER_ID
+    ):
+        return uid, gid
+    return None
+
+
+def host_network_name(host_name: str) -> str:
+    """Return the shared Docker bridge name joining Paperclip and container Hermes."""
+    return f"campo-host-{host_name}"
+
+
+def _git_identity_env(profile: HermesProfile) -> dict[str, str]:
+    if profile.git is None:
+        return {}
+    return {
+        "GIT_AUTHOR_NAME": profile.git.name,
+        "GIT_COMMITTER_NAME": profile.git.name,
+        "GIT_AUTHOR_EMAIL": profile.git.email,
+        "GIT_COMMITTER_EMAIL": profile.git.email,
+    }
 
 
 def paperclip_compose(config: HostConfig, images: dict[str, str]) -> dict[str, Any]:
     """Build Paperclip Docker Compose referencing host.docker.internal for host Hermes."""
     port = config.paperclip.port
     image = config.paperclip.image or images["paperclip"]
-    return {
-        "services": {
-            "db": {
-                "image": images["paperclip_db"],
-                "volumes": ["pgdata:/var/lib/postgresql"],
-                "environment": {
-                    "PGDATA": "/var/lib/postgresql",
-                    "POSTGRES_USER": "paperclip",
-                    "POSTGRES_DB": "paperclip",
-                    "POSTGRES_PASSWORD": "${PAPERCLIP_DB_PASSWORD:?Set database password}",
-                },
-                "healthcheck": {
-                    "test": [
-                        "CMD",
-                        "pg_isready",
-                        "-h",
-                        "127.0.0.1",
-                        "-U",
-                        "paperclip",
-                        "-d",
-                        "paperclip",
-                    ],
-                    "interval": "41s",
-                    # start_interval requires Docker >= 25.0 and Compose >= 2.20.2
-                    # (older engines reject it or wait the full steady interval).
-                    "start_interval": "5s",
-                    "timeout": "3s",
-                    "retries": 3,
-                    "start_period": "60s",
-                },
-                "restart": "unless-stopped",
-            },
-            "server": {
-                "image": image,
-                "stop_grace_period": "120s",
-                "depends_on": {"db": {"condition": "service_healthy"}},
-                # Lets containerized Paperclip reach native host Hermes gateways
-                # listening on the host without disabling container networking.
-                "extra_hosts": ["host.docker.internal:host-gateway"],
-                "ports": [f"127.0.0.1:{port}:{port}"],
-                "environment": {
-                    "PORT": str(port),
-                    "DATABASE_URL": "${PAPERCLIP_DATABASE_URL:?Set database URL}",
-                    "BETTER_AUTH_SECRET": "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}",
-                    "PAPERCLIP_PUBLIC_URL": config.paperclip.public_url,
-                    # Paperclip's Better Auth layer requires explicit base-URL mode pinned
-                    # to PAPERCLIP_PUBLIC_URL when accessed over loopback port-forwards or
-                    # reverse proxies; changing this mode or mismatching public_url breaks
-                    # auth callback and session redirects.
-                    "PAPERCLIP_AUTH_BASE_URL_MODE": "explicit",
-                    "PAPERCLIP_AUTH_PUBLIC_BASE_URL": config.paperclip.public_url,
-                    "PAPERCLIP_DEPLOYMENT_MODE": "authenticated",
-                    "PAPERCLIP_DEPLOYMENT_EXPOSURE": "private",
-                    # Keep the heartbeat scheduler enabled by default so assigned tasks and
-                    # recurring routines wake Hermes gateways without manual triggers.
-                    # Disabling it stops automatic heartbeats and routines (useful only for
-                    # UI-only checks without background LLM spend).
-                    "HEARTBEAT_SCHEDULER_ENABLED": "true",
-                },
-                "volumes": ["paperclip:/paperclip"],
-                "healthcheck": {
-                    "test": [
-                        "CMD-SHELL",
-                        (
-                            f'curl -fsS "http://127.0.0.1:{port}/api/health" '
-                            '| grep -Eq \'"status"[[:space:]]*:[[:space:]]*"ok"\''
-                        ),
-                    ],
-                    "interval": "31s",
-                    # start_interval requires Docker >= 25.0 and Compose >= 2.20.2.
-                    "start_interval": "5s",
-                    "timeout": "4s",
-                    "retries": 3,
-                    "start_period": "120s",
-                },
-                # Matches
-                # components/orchestration/paperclip/deploy/templates/paperclip.compose.yml.j2:
-                # caps runaway child processes while leaving headroom for the Node server,
-                # plugin workers, and concurrent requests. Exceeding this limit fails new
-                # process spawns with EAGAIN; retest under concurrent load before lowering.
-                "pids_limit": 2048,
-                "restart": "unless-stopped",
-            },
+    container_runtime = config.hermes.runtime == "container"
+    db_service: dict[str, Any] = {
+        "image": images["paperclip_db"],
+        "volumes": ["pgdata:/var/lib/postgresql"],
+        "environment": {
+            "PGDATA": "/var/lib/postgresql",
+            "POSTGRES_USER": "paperclip",
+            "POSTGRES_DB": "paperclip",
+            "POSTGRES_PASSWORD": "${PAPERCLIP_DB_PASSWORD:?Set database password}",
         },
+        "healthcheck": {
+            "test": [
+                "CMD",
+                "pg_isready",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                "paperclip",
+                "-d",
+                "paperclip",
+            ],
+            "interval": "41s",
+            # start_interval requires Docker >= 25.0 and Compose >= 2.20.2
+            # (older engines reject it or wait the full steady interval).
+            "start_interval": "5s",
+            "timeout": "3s",
+            "retries": 3,
+            "start_period": "60s",
+        },
+        "restart": "unless-stopped",
+    }
+    server_service: dict[str, Any] = {
+        "image": image,
+        "stop_grace_period": "120s",
+        "depends_on": {"db": {"condition": "service_healthy"}},
+        # Lets containerized Paperclip reach native host Hermes gateways
+        # listening on the host without disabling container networking.
+        "extra_hosts": ["host.docker.internal:host-gateway"],
+        "ports": [f"127.0.0.1:{port}:{port}"],
+        "environment": {
+            "PORT": str(port),
+            "DATABASE_URL": "${PAPERCLIP_DATABASE_URL:?Set database URL}",
+            "BETTER_AUTH_SECRET": "${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}",
+            "PAPERCLIP_PUBLIC_URL": config.paperclip.public_url,
+            # Paperclip's Better Auth layer requires explicit base-URL mode pinned
+            # to PAPERCLIP_PUBLIC_URL when accessed over loopback port-forwards or
+            # reverse proxies; changing this mode or mismatching public_url breaks
+            # auth callback and session redirects.
+            "PAPERCLIP_AUTH_BASE_URL_MODE": "explicit",
+            "PAPERCLIP_AUTH_PUBLIC_BASE_URL": config.paperclip.public_url,
+            "PAPERCLIP_DEPLOYMENT_MODE": "authenticated",
+            "PAPERCLIP_DEPLOYMENT_EXPOSURE": "private",
+            # Keep the heartbeat scheduler enabled by default so assigned tasks and
+            # recurring routines wake Hermes gateways without manual triggers.
+            # Disabling it stops automatic heartbeats and routines (useful only for
+            # UI-only checks without background LLM spend).
+            "HEARTBEAT_SCHEDULER_ENABLED": "true",
+        },
+        "volumes": ["paperclip:/paperclip"],
+        "healthcheck": {
+            "test": [
+                "CMD-SHELL",
+                (
+                    f'curl -fsS "http://127.0.0.1:{port}/api/health" '
+                    '| grep -Eq \'"status"[[:space:]]*:[[:space:]]*"ok"\''
+                ),
+            ],
+            "interval": "31s",
+            # start_interval requires Docker >= 25.0 and Compose >= 2.20.2.
+            "start_interval": "5s",
+            "timeout": "4s",
+            "retries": 3,
+            "start_period": "120s",
+        },
+        # Matches
+        # components/orchestration/paperclip/deploy/templates/paperclip.compose.yml.j2:
+        # caps runaway child processes while leaving headroom for the Node server,
+        # plugin workers, and concurrent requests. Exceeding this limit fails new
+        # process spawns with EAGAIN; retest under concurrent load before lowering.
+        "pids_limit": 2048,
+        "restart": "unless-stopped",
+    }
+    compose: dict[str, Any] = {
+        "services": {"db": db_service, "server": server_service},
         "volumes": {"pgdata": {}, "paperclip": {}},
     }
+    if container_runtime:
+        # Matches components/orchestration/paperclip/deploy/templates/paperclip.compose.yml.j2:
+        # allow the internal `paperclip` alias in private/authenticated mode so Hermes
+        # requests to `http://paperclip:<port>` do not fail with HTTP 403.
+        server_service["environment"]["PAPERCLIP_ALLOWED_HOSTNAMES"] = "paperclip"
+        # Keep PostgreSQL on Paperclip's private default network while joining only the
+        # Paperclip server and Hermes containers on `campo_host` so agents can reach
+        # `http://paperclip:<port>` without accessing the database directly.
+        db_service["networks"] = ["default"]
+        server_service["networks"] = {
+            "default": {},
+            "campo_host": {"aliases": ["paperclip"]},
+        }
+        compose["networks"] = {
+            "default": {},
+            "campo_host": {"name": host_network_name(config.name)},
+        }
+    return compose
 
 
 def _paperclip_api_url(paperclip: PaperclipConfig, runtime: str) -> str:
-    host = "127.0.0.1" if runtime == "host" else "host.docker.internal"
+    host = "127.0.0.1" if runtime == "host" else "paperclip"
     return f"http://{host}:{paperclip.port}"
 
 
@@ -208,6 +264,8 @@ def hermes_systemd_unit(
         environment.append((key, value))
     for key, value in _zulip_env_map(config, profile).items():
         environment.append((key, value))
+    for key, value in _git_identity_env(profile).items():
+        environment.append((key, value))
     env_files = [str(gateway_env)]
     if profile.env_file is not None:
         env_files.append(f"-{profile.env_file}")
@@ -265,6 +323,14 @@ def hermes_container_compose(
         }
         env.update(profile_paperclip_env(config.paperclip, profile.paperclip))
         env.update(_zulip_env_map(config, profile))
+        env.update(_git_identity_env(profile))
+        host_ids = _profile_host_ids(profile_dir)
+        if host_ids is not None:
+            # hermes-managed's stage2-hook.sh defaults to UID/GID 10000:10000 and
+            # chowns the bind-mounted 0700 profile directory and gateway.env on start,
+            # locking out non-root host operators. Match the directory owner instead.
+            env["HERMES_UID"] = str(host_ids[0])
+            env["HERMES_GID"] = str(host_ids[1])
         volumes = [f"{profile_dir}:/opt/data"]
         if skills_root is not None:
             volumes.append(f"{skills_root}:{CONTAINER_SKILLS_DIR}:ro")
@@ -272,10 +338,14 @@ def hermes_container_compose(
             "image": image,
             "command": ["gateway", "run"],
             "ports": [f"{config.hermes.listen_host}:{profile.port}:{profile.port}"],
+            "networks": ["campo_host"],
             "environment": env,
             "extra_hosts": ["host.docker.internal:host-gateway"],
             "volumes": volumes,
             "env_file": [str(profile_dir / "gateway.env")],
+            "mem_limit": CONTAINER_MEM_LIMIT,
+            "pids_limit": CONTAINER_PIDS_LIMIT,
+            "security_opt": ["no-new-privileges:true"],
             # Depends on curl and the /health HTTP endpoint on API_SERVER_PORT in the
             # pinned hermes-managed image; verify a container boot before bumping Hermes.
             "healthcheck": {
@@ -299,7 +369,15 @@ def hermes_container_compose(
         if profile.env_file is not None:
             svc["env_file"].append(str(profile.env_file))
         services[f"hermes-{profile.id}"] = svc
-    return {"services": services}
+    return {
+        "services": services,
+        "networks": {
+            "campo_host": {
+                "name": host_network_name(config.name),
+                "external": True,
+            }
+        },
+    }
 
 
 def render_all(

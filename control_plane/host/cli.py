@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import socket
+import stat
 import subprocess
 import urllib.error
 import urllib.request
@@ -15,10 +16,11 @@ from typing import Any
 from control_plane.common.constants import CheckResult
 from control_plane.host.config import HostConfig, load
 from control_plane.host.paperclip_tools import (
+    check_env_file_key,
     doctor_paperclip_profiles,
     resolve_tool_preset,
 )
-from control_plane.host.render import pinned_images, render_all
+from control_plane.host.render import host_network_name, pinned_images, render_all
 from control_plane.host.zulip_paperclip import (
     doctor_paperclip_zulip,
     sync_host_zulip_if_configured,
@@ -27,6 +29,8 @@ from control_plane.host.zulip_paperclip import (
 # Short loopback probe timeouts keep `campo host doctor` responsive even when a
 # service is down or not started yet.
 PROBE_TIMEOUT_SECONDS = 3.0
+CLAUDE_SUBSCRIPTION_PROVIDER = "claude-subscription-directsdk-experimental"
+CLAUDE_OAUTH_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN"  # noqa: S105 -- environment variable name
 
 
 def _http_health(url: str) -> tuple[bool, str]:
@@ -116,6 +120,58 @@ def _doctor_paperclip_profiles(config: HostConfig) -> list[CheckResult]:
     return doctor_paperclip_profiles(config.hermes.profiles, config.hermes.runtime)
 
 
+def _doctor_profile_env_files(config: HostConfig) -> list[CheckResult]:
+    checks: list[CheckResult] = []
+    for profile in config.hermes.profiles:
+        env_file = profile.env_file
+        if env_file is None:
+            continue
+        if profile.model.provider == CLAUDE_SUBSCRIPTION_PROVIDER:
+            ok, detail, fix = check_env_file_key(
+                env_file,
+                CLAUDE_OAUTH_TOKEN_ENV,
+                fix_hint=(
+                    f"Create {env_file} with mode 0600 holding "
+                    f"{CLAUDE_OAUTH_TOKEN_ENV}=<token>."
+                ),
+            )
+            checks.append(
+                CheckResult(
+                    f"hermes:{profile.id}:env",
+                    f"credentials ({env_file.name})",
+                    ok,
+                    detail,
+                    fix,
+                )
+            )
+            continue
+        if not env_file.is_file():
+            checks.append(
+                CheckResult(
+                    f"hermes:{profile.id}:env",
+                    f"env file ({env_file.name})",
+                    False,
+                    f"missing ({env_file})",
+                    f"Create {env_file} with mode 0600 for this profile's credentials.",
+                )
+            )
+            continue
+        mode = stat.S_IMODE(env_file.stat().st_mode)
+        mode_ok = mode == 0o600
+        checks.append(
+            CheckResult(
+                f"hermes:{profile.id}:env",
+                f"env file ({env_file.name})",
+                mode_ok,
+                f"0600 ({env_file.name})"
+                if mode_ok
+                else f"insecure mode {oct(mode)} ({env_file})",
+                "" if mode_ok else f"Run `chmod 0600 {env_file}`.",
+            )
+        )
+    return checks
+
+
 def run_doctor(config: HostConfig) -> list[CheckResult]:
     """Check Docker, Paperclip, each Hermes identity, and optional Git provider auth."""
     results: list[CheckResult] = []
@@ -173,6 +229,7 @@ def run_doctor(config: HostConfig) -> list[CheckResult]:
                 ),
             )
         )
+    results.extend(_doctor_profile_env_files(config))
     results.extend(_doctor_paperclip_profiles(config))
     if config.zulip.enabled:
         z_url = f"{config.zulip.url}/api/v1/server_settings"
@@ -266,6 +323,11 @@ def _plan_payload(config: HostConfig) -> dict[str, Any]:
                 config.hermes.image or images["hermes_managed"]
                 if config.hermes.runtime == "container"
                 else None
+            ),
+            **(
+                {"network": host_network_name(config.name)}
+                if config.hermes.runtime == "container"
+                else {}
             ),
             "profiles": [
                 {

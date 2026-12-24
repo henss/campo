@@ -202,6 +202,10 @@ def test_render_host_mode_writes_units_and_preserves_secrets(tmp_path: Path) -> 
 def test_render_container_mode_writes_hermes_compose(tmp_path: Path) -> None:
     raw = _sample_host_dict(tmp_path, runtime="container")
     raw["hermes"]["executable"] = "/opt/hermes/bin/hermes"
+    raw["hermes"]["profiles"][0]["git"] = {
+        "name": "Lead Bot",
+        "email": "lead-bot@example.com",
+    }
     raw["zulip"] = {"enabled": False}
     cfg = config.load(_write_yaml(tmp_path / "container.yml", raw))
     rendered = render.render_all(cfg, repo_root=REPO_ROOT)
@@ -210,19 +214,54 @@ def test_render_container_mode_writes_hermes_compose(tmp_path: Path) -> None:
     assert rendered["systemd_units"] == []
     assert rendered["hermes_compose"] is not None
 
+    pc_compose = yaml.safe_load(
+        Path(rendered["paperclip_compose"]).read_text(encoding="utf-8")
+    )
+    assert pc_compose["services"]["db"]["networks"] == ["default"]
+    assert (
+        pc_compose["services"]["server"]["environment"]["PAPERCLIP_ALLOWED_HOSTNAMES"]
+        == "paperclip"
+    )
+    assert pc_compose["services"]["server"]["networks"] == {
+        "default": {},
+        "campo_host": {"aliases": ["paperclip"]},
+    }
+    assert pc_compose["networks"] == {
+        "default": {},
+        "campo_host": {"name": "campo-host-dev-vm"},
+    }
+
     h_compose = yaml.safe_load(
         Path(rendered["hermes_compose"]).read_text(encoding="utf-8")
     )
+    assert h_compose["networks"] == {
+        "campo_host": {"name": "campo-host-dev-vm", "external": True}
+    }
     lead_svc = h_compose["services"]["hermes-lead"]
     assert "ghcr.io/henss/campo/hermes-managed@sha256:" in lead_svc["image"]
     assert lead_svc["command"] == ["gateway", "run"]
     assert lead_svc["ports"] == ["127.0.0.1:8642:8642"]
+    assert lead_svc["networks"] == ["campo_host"]
+    assert lead_svc["mem_limit"] == "1536m"
+    assert lead_svc["pids_limit"] == 512
+    assert lead_svc["security_opt"] == ["no-new-privileges:true"]
+    assert lead_svc["environment"]["PAPERCLIP_API_URL"] == "http://paperclip:3100"
+    assert lead_svc["environment"]["GIT_AUTHOR_NAME"] == "Lead Bot"
+    assert lead_svc["environment"]["GIT_COMMITTER_NAME"] == "Lead Bot"
+    assert lead_svc["environment"]["GIT_AUTHOR_EMAIL"] == "lead-bot@example.com"
+    assert lead_svc["environment"]["GIT_COMMITTER_EMAIL"] == "lead-bot@example.com"
+    lead_stat = (cfg.state_dir / "hermes" / "lead").stat()
+    assert lead_svc["environment"]["HERMES_UID"] == str(lead_stat.st_uid)
+    assert lead_svc["environment"]["HERMES_GID"] == str(lead_stat.st_gid)
     assert lead_svc["environment"]["API_SERVER_HOST"] == "0.0.0.0"  # noqa: S104 -- container-internal bind
     assert "ZULIP_SITE" not in lead_svc["environment"]
     assert "healthcheck" in lead_svc
     assert lead_svc["healthcheck"]["test"][0:2] == ["CMD", "curl"]
     assert lead_svc["healthcheck"]["start_interval"] == "5s"
     assert int(lead_svc["healthcheck"]["interval"].removesuffix("s")) >= 30
+
+    plan = cli._plan_payload(cfg)  # pylint: disable=protected-access
+    assert plan["hermes"]["network"] == "campo-host-dev-vm"
 
 
 def test_render_absolute_hermes_executable_skips_env_wrapper(tmp_path: Path) -> None:

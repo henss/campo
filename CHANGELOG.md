@@ -12,6 +12,12 @@ The owner must approve the first public release.
 - Fix the scorecard for teams with more than 100 finished tasks or 100 runs. Before, it
   left out the rest without saying so. It also counts each pull request once and no
   longer counts the estimated price of a subscription run as money spent.
+- Connect containerized connected-host Hermes agents (`hermes.runtime: container`) to
+  Paperclip over a private Docker network (`campo-host-<name>`) while keeping
+  Paperclip's PostgreSQL database isolated. Added default memory (`1536m`), PID (`512`),
+  and `no-new-privileges` limits, optional per-profile `git` author/committer settings,
+  and `campo host doctor` checks for `0600` profile credential files (including
+  `CLAUDE_CODE_OAUTH_TOKEN` for Claude subscriptions).
 - Compare models for a designer and a usability reviewer with
   `campo advisory priors show SNAPSHOT --role designer` or `--role usability-reviewer`.
   Fetch a new snapshot first; older ones don't have these roles. The
