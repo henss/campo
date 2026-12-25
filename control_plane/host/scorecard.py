@@ -91,17 +91,19 @@ def parse_scorecard_config(
         if type(enabled) is not bool:
             raise ValueError("scorecard.enabled must be true or false")
     else:
-        enabled = git_provider.kind != "none" and bool(company_id)
+        enabled = (
+            git_provider.kind != "none"
+            and bool(company_id)
+            and bool(git_provider.repository)
+        )
     if not enabled:
         return ScorecardConfig(enabled=False)
     if not company_id:
         raise ValueError(
             "scorecard.company_id must be a non-empty string (or set paperclip.company_id)"
         )
-    if git_provider.kind == "none":
-        raise ValueError(
-            "scorecard.enabled requires git_provider.kind to be configured"
-        )
+    if git_provider.kind == "none" or not git_provider.repository:
+        raise ValueError("scorecard.enabled requires git_provider.kind and repository")
     interval = data.get("interval_minutes", DEFAULT_SCORECARD_INTERVAL_MINUTES)
     if (
         type(interval) is not int

@@ -387,8 +387,9 @@ def _parse_git_provider(raw: Any, base_dir: Path) -> GitProviderConfig:
         return GitProviderConfig(kind="none")
     default_url = "https://api.github.com" if kind == "github" else ""
     url = _text(data.get("url", default_url), "git_provider.url")
-    repo = _text(data.get("repository"), "git_provider.repository")
-    if "/" not in repo:
+    raw_repo = data.get("repository")
+    repo = _text(raw_repo, "git_provider.repository") if raw_repo is not None else ""
+    if repo and "/" not in repo:
         raise ValueError("git_provider.repository must be in owner/repo format")
     token_env = _opt_text(data, "token_env", "git_provider")
     token_file = _opt_path(data, "token_file", base_dir, "git_provider")

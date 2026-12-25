@@ -12,13 +12,7 @@ from control_plane.catalog.pins import pinned_images as pinned_images
 from control_plane.common.constants import xdg_config_dir
 from control_plane.common.yaml_io import write_private_once
 from control_plane.host.config import HermesProfile, HostConfig
-from control_plane.host.delivery import (
-    delivery_service_name,
-    delivery_service_unit,
-    delivery_timer_name,
-    delivery_timer_unit,
-    write_default_routing,
-)
+from control_plane.host.delivery import render_delivery_assets
 from control_plane.host.git_auth import (
     apply_container_git_auth,
     ensure_auth_scripts_if_needed,
@@ -458,23 +452,9 @@ def render_all(
             encoding="utf-8",
         )
 
-    delivery_units: list[str] = []
-    delivery_routing_file: Path | None = None
-    if config.delivery.enabled:
-        unit_dir.mkdir(parents=True, exist_ok=True)
-        delivery_routing_file = config.delivery.routing_file or write_default_routing(
-            config
-        )
-        svc_name = delivery_service_name(config.name)
-        tmr_name = delivery_timer_name(config.name)
-        (unit_dir / svc_name).write_text(
-            delivery_service_unit(
-                config, repo_root, routing_file=delivery_routing_file
-            ),
-            encoding="utf-8",
-        )
-        (unit_dir / tmr_name).write_text(delivery_timer_unit(config), encoding="utf-8")
-        delivery_units.extend([svc_name, tmr_name])
+    delivery_units, delivery_routing_file = render_delivery_assets(
+        config, unit_dir, repo_root
+    )
 
     scorecard_units, web_dir = _render_scorecard_assets(config, unit_dir, repo_root)
 

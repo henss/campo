@@ -19,6 +19,7 @@ from control_plane.host.delivery import (
     systemd_user_linger,
     warn_if_linger_disabled,
 )
+from control_plane.host.delivery_targets import build_plan_sections, format_repo_label
 from control_plane.host.env_checks import (
     CLAUDE_OAUTH_TOKEN_ENV as CLAUDE_OAUTH_TOKEN_ENV,
 )
@@ -158,10 +159,13 @@ def run_doctor(config: HostConfig) -> list[CheckResult]:
         results.extend(doctor_zulip_profiles(config))
     if config.git_provider.kind != "none":
         tok_ok, tok_detail = _git_token_present(config)
+        label = format_repo_label(
+            config.git_provider.repository, len(config.delivery.targets)
+        )
         results.append(
             CheckResult(
                 f"git_provider:{config.git_provider.kind}",
-                f"credentials ({config.git_provider.repository})",
+                f"credentials ({label})",
                 tok_ok,
                 tok_detail,
                 ""
@@ -305,15 +309,7 @@ def _plan_payload(config: HostConfig) -> dict[str, Any]:
                 else {}
             ),
         },
-        "git_provider": {
-            "kind": config.git_provider.kind,
-            "repository": config.git_provider.repository,
-        },
-        "delivery": {
-            "enabled": config.delivery.enabled,
-            "interval_minutes": config.delivery.interval_minutes,
-            "reviewer_pool": config.delivery.reviewer_pool,
-        },
+        **build_plan_sections(config.git_provider, config.delivery),
         "scorecard": {
             "enabled": config.scorecard.enabled,
             "interval_minutes": config.scorecard.interval_minutes,
