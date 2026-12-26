@@ -1,0 +1,61 @@
+name: Paperclip patch tests
+"on":
+  pull_request:
+    branches: [main]
+    paths: &patch_inputs
+      - components/build/pins.env
+      - components/orchestration/paperclip/image/**
+      - .github/workflows/paperclip-patches.yml
+  # Pull requests can only reuse a package cache that a run on main or an earlier run
+  # of the same pull request saved. Merges by github-actions[bot] don't trigger `push`,
+  # so start the workflow by hand on main to fill the cache after such a merge.
+  push:
+    branches: [main]
+    paths: *patch_inputs
+  workflow_dispatch: {}
+
+permissions: {}
+
+concurrency:
+  group: paperclip-patches-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  paperclip-patches:
+    name: paperclip-patches
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # Install only the tools named below, not every tool in mise.toml.
+      MISE_EXEC_AUTO_INSTALL: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.11.10
+          install: true
+          install_args: --locked node python
+      - name: Read the Paperclip revision
+        id: paperclip
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC1091
+          source components/build/pins.env
+          echo "revision=$PAPERCLIP_BASE_REVISION" >> "$GITHUB_OUTPUT"
+      # The revision fixes Paperclip's package lock, so it identifies the packages.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/paperclip-pnpm-store
+          key: paperclip-pnpm-${{ runner.os }}-${{ steps.paperclip.outputs.revision }}
+          restore-keys: paperclip-pnpm-${{ runner.os }}-
+      - name: Run the test files that the patches add or change
+        run: |
+          export npm_config_store_dir="$HOME/.cache/paperclip-pnpm-store"
+          # A part of the chat test file needs almost 5 GB of memory: three at once used
+          # 14 GB and four 16 GB, all that the runner has. Linux then kills some of them.
+          export TEST_JOBS=2
+          mise exec -- components/orchestration/paperclip/image/test-patches.sh

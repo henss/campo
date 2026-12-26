@@ -92,6 +92,35 @@ result on that platform. Rebuilds with different tools can package the same file
 differently. The Vite build disables Node's compile cache so transient cache files stay
 out of the reporting-line image.
 
+## Test the Paperclip patches
+
+Building the image doesn't run any tests. After you change a Paperclip patch, the
+`series` file or the Paperclip revision, run the tests that the patches carry:
+
+```sh
+mise exec -- components/orchestration/paperclip/image/test-patches.sh
+```
+
+The command downloads Paperclip at `PAPERCLIP_BASE_REVISION` into a temporary folder and
+applies the `reporting-line` patches in order. It then installs Paperclip's locked
+packages with the pinned Node and pnpm versions, and runs every test file that a patch
+adds or changes. It finds those files by reading the patches, so a new test file needs no
+extra step. The temporary folder goes away at the end, also after a failure.
+
+Some tests start their own PostgreSQL. It refuses to run as root, so use a normal user
+account. If PostgreSQL can't start, or a test file skips tests, the command fails.
+
+The command runs one test process per processor, and each can need 5 GB of memory. Set
+`TEST_JOBS` to a lower number on a small or busy machine. A failed process runs once
+more, because some Paperclip tests depend on short time limits. The output names every
+repeat. An error in a patch fails both times.
+
+One chat test file runs in four parts. At the end, the command checks that the passed
+tests of all parts add up to every test in that file.
+
+The `paperclip-patches` workflow runs the same command on pull requests that change these
+files.
+
 ## Usage reporting
 
 Every variant reports the usage of each Paperclip task run that Hermes serves. Hermes

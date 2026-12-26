@@ -15,6 +15,9 @@ The owner must approve the first public release.
   expected `Host` header.
 - Fix a Paperclip change that kept every task from moving to `done` or `cancelled`: the
   request failed with an internal server error.
+- Run the tests inside the Paperclip patches on every pull request that changes them.
+  Before, CI built the image without running them, so a patch that broke Paperclip could
+  reach `main`.
 - Fix the timers that merge approved pull requests and sync them with Paperclip. They
   could stay idle after `campo sandbox apply` until the next restart of the VM, although
   systemd showed them as active. The timers for the scorecard and for pull request sync
