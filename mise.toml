@@ -33,7 +33,7 @@ run = ["ls-lint -config .ls-lint.yml", "ansible-lint --config-file .ansible-lint
 run = ["markdownlint-cli2 --config .markdownlint-cli2.jsonc", "node qualification/quality/check-readme.mjs", "vale --config .vale.ini --no-global --minAlertLevel=warning *.md docs qualification/README.md", "lychee --offline --include-fragments --root-dir . '*.md' 'docs/**/*.md' qualification/README.md"]
 
 [tasks."quality:security"]
-run = ["gitleaks git --redact --no-banner .", "reuse lint", "actionlint", "zizmor --offline --strict-collection .github/workflows", "check-jsonschema --schemafile qualification/quality/metadata_workflow.schema.json .github/workflows/owner-review-handoff.yml", "check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml", "check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/*.yml"]
+run = ["gitleaks git --redact --no-banner .", "reuse lint", "actionlint", "zizmor --offline --strict-collection .github/workflows", "check-jsonschema --schemafile qualification/quality/metadata_workflow.schema.json .github/workflows/owner-review-handoff.yml", "check-jsonschema --builtin-schema vendor.dependabot .github/dependabot.yml", "check-jsonschema --builtin-schema vendor.github-workflows .github/workflows/*.yml", "check-jsonschema --builtin-schema vendor.github-issue-forms .github/ISSUE_TEMPLATE/*.yml"]
 
 [tasks."quality:audit"]
 description = "Online dependency audit; reports not run without a network (not part of check)"

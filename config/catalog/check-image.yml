@@ -9,7 +9,7 @@ check_image:
   image_id: sha256:df99a285855c4a0c1847a5114dda40c61e067e17ebe008c7a0bd93c7fe0940cb
   tree: sha256:262d83b84fcbbb0e7db7fcdcc195dfabe0fc86eb1ba0076ccca86e7bdef93dd2
   inputs:
-    mise.toml: sha256:176cf636e11228e78a5d2ec042f5d762549b2a89c20cad6bf3072b37014d48f0
+    mise.toml: sha256:2692ba5d15c916c00776042e8e539621d050f3beb50ed19352f21b2095150dcb
     mise.lock: sha256:8626dc5406b714f9cdcc1e24a1207eb86992bb282a52fa3e93aceb9f905dd888
     requirements.lock: sha256:e67d4d39184478b78fc1a16d7f3be690a17f72f0833bff3a1e3afabc3a795e2c
     requirements-sandbox.txt: sha256:c1d84b80db8e5d2ab59e5f589b400ff6caf993125568b138a1428322f93712a9
