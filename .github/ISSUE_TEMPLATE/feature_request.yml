@@ -1,0 +1,67 @@
+name: Field feature request
+description: Request a Campo or adapter capability using synthetic data only.
+title: "[Field feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for a field-deployment feature request. Replace every example with
+        synthetic data and remove all deployment-specific information before submitting.
+  - type: input
+    id: symptom
+    attributes:
+      label: Symptom or problem
+      description:
+        Describe the observable problem without customer or deployment details.
+      placeholder: Synthetic example only
+    validations:
+      required: true
+  - type: input
+    id: campo_adapter_version
+    attributes:
+      label: Campo and adapter version
+      description:
+        Give the actual Campo and adapter versions. Leave out customer and host names.
+      placeholder: campo=<version or commit>; adapter=<name and version>
+    validations:
+      required: true
+  - type: textarea
+    id: synthetic_reproduction
+    attributes:
+      label: Synthetic-only reproduction
+      description: >-
+        Provide steps that reproduce the problem with synthetic data only. Do not
+        include customer names, internal hostnames or addresses, file paths,
+        credentials, or pasted ticket text.
+      value: |
+        1. Use synthetic fixture data only.
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected_behaviour
+    attributes:
+      label: Expected behaviour
+      description: Describe what should happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual_behaviour
+    attributes:
+      label: Actual behaviour
+      description: Describe what happened, using synthetic examples only.
+    validations:
+      required: true
+  - type: checkboxes
+    id: redaction_attestation
+    attributes:
+      label: Redaction attestation
+      description: Confirm the report was reviewed and redacted before submission.
+      options:
+        - label: >-
+            I attest that, apart from the Campo and adapter versions, this report
+            contains only synthetic data and has been redacted of customer names,
+            internal hostnames and addresses, file paths, credentials, and pasted ticket
+            text.
+          required: true
