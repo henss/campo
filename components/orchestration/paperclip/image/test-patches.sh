@@ -134,8 +134,7 @@ xargs -P "${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN)}" -n 1 sh -c '
         fi
     }
     # Some tests fail now and then: chat tests miss real time limits as short as 200 ms on
-    # a busy machine, and the blocked-dependency monitor test can deadlock while it empties
-    # its tables. Repeat a failure once: an error in a patch fails both times.
+    # a busy machine. Repeat a failure once: an error in a patch fails both times.
     status=0
     result=ok
     if ! run "$1"; then

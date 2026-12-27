@@ -1,9 +1,9 @@
 diff --git a/server/src/__tests__/monitor-blocked-dependency-recovery.test.ts b/server/src/__tests__/monitor-blocked-dependency-recovery.test.ts
 new file mode 100644
-index 00000000..4b2cc3b1
+index 00000000..375703dc
 --- /dev/null
 +++ b/server/src/__tests__/monitor-blocked-dependency-recovery.test.ts
-@@ -0,0 +1,913 @@
+@@ -0,0 +1,920 @@
 +import { randomUUID } from "node:crypto";
 +import {
 +  activityLog,
@@ -30,7 +30,8 @@ index 00000000..4b2cc3b1
 +  type Db,
 +} from "@paperclipai/db";
 +import { and, eq, sql } from "drizzle-orm";
-+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { drainHeartbeatRunsToQuiescence } from "./helpers/drain-heartbeat-runs.js";
 +import {
 +  getEmbeddedPostgresTestSupport,
 +  startEmbeddedPostgresTestDatabase,
@@ -103,6 +104,12 @@ index 00000000..4b2cc3b1
 +
 +    beforeEach(async () => {
 +      await db.execute(sql`truncate table companies restart identity cascade`);
++    });
++
++    // heartbeatService.wakeup() returns while the run it started is still working.
++    // Wait for that run before the next test: its queries deadlock with the truncate.
++    afterEach(async () => {
++      await drainHeartbeatRunsToQuiescence(db, heartbeatService(db));
 +    });
 +
 +    async function seedTwoChildBlockedParent() {

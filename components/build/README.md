@@ -19,8 +19,10 @@ partition is small.
   simultaneously active profile needs a separate store and Dashboard.
 - `reporting-line` is a Paperclip build on top of `managed`. It adds the reporting-line
   hiring setting and its database migration. It also sends the task repository and
-  branch to Hermes Gateway. The hiring restriction defaults to disabled. Pair it with
-  the Hermes `managed` image when using managed profiles.
+  branch to Hermes Gateway. The hiring restriction defaults to disabled. While it is on,
+  only people can install catalog teams, import packages with agents or create built-in
+  agents, because these choose their own managers. Pair the image with the Hermes
+  `managed` image when using managed profiles.
 
 [pins.env](pins.env) records public base images, upstream source revisions, contribution
 tips, and the observed image digests. The patches are backports: the contribution

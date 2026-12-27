@@ -156,7 +156,10 @@ if [ "$component" = hermes ]; then
         # vendored repository. Keep their recorded creation modes.
         umask 002
         git init -q --bare "$context/hermes-otel.git"
-        git -C "$context/hermes-otel.git" fetch -q --depth=1 --no-tags "$HERMES_OTEL_SOURCE" "$HERMES_OTEL_REVISION"
+        # Store single objects instead of the pack file that GitHub sends. GitHub can pack
+        # the same revision differently at any time, which would change the image digest.
+        git -C "$context/hermes-otel.git" -c fetch.unpackLimit=1000000 \
+            fetch -q --depth=1 --no-tags "$HERMES_OTEL_SOURCE" "$HERMES_OTEL_REVISION"
         git -C "$context/hermes-otel.git" tag "$HERMES_OTEL_TAG" "$HERMES_OTEL_REVISION"
         git -C "$context/hermes-otel.git" update-ref refs/heads/main "$HERMES_OTEL_REVISION"
         git -C "$context/hermes-otel.git" symbolic-ref HEAD refs/heads/main

@@ -11,6 +11,10 @@ The owner must approve the first public release.
 - Install the two Ansible collections Campo uses from their GitHub repositories, pinned
   to commits. Before, setting up Campo and every pull request check failed whenever
   Ansible Galaxy was down.
+- Close three ways around the limit that keeps an agent's hires within its reporting
+  line. The sandbox turns this limit on. Agents under it can no longer install a team
+  from the catalog, import a package that contains agents, or create a built-in agent,
+  not even through their own approval requests. People still can.
 - Check the pinned check image on the Runner VM in `campo sandbox doctor`, using the
   setup recorded by `runner create` for the Runner VM instead of probing the sandbox's
   Docker host, because the sandbox doesn't load the image there and probing it made a
@@ -49,6 +53,9 @@ The owner must approve the first public release.
 - Run the tests inside the Paperclip patches on every pull request that changes them.
   Before, CI built the image without running them, so a patch that broke Paperclip could
   reach `main`.
+- Fix the Hermes image build, whose result changed when GitHub repacked a Git repository
+  that the image contains. The image checks then failed on every pull request that
+  changed an image.
 - Fix the timers that merge approved pull requests and sync them with Paperclip. They
   could stay idle after `campo sandbox apply` until the next restart of the VM, although
   systemd showed them as active. The timers for the scorecard and for pull request sync
