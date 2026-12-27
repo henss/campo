@@ -4,6 +4,10 @@
 
 The owner must approve the first public release.
 
+- An old provider limit error can't pause an agent again. A pause now needs a reset time
+  that's still ahead. Campo dates the error from the failed run and saves that time as
+  `campoLimitFailedAt` when it pauses. It clears the error of an agent whose limit has
+  reset. If Paperclip leaves a resumed agent paused, Campo reports a failure.
 - Install the two Ansible collections Campo uses from their GitHub repositories, pinned
   to commits. Before, setting up Campo and every pull request check failed whenever
   Ansible Galaxy was down.

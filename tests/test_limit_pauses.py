@@ -115,24 +115,6 @@ def test_structured_seconds_and_milliseconds_have_one_reset(multiplier: int) -> 
     assert hit.reset == datetime(2026, 12, 9, 7, 50, tzinfo=UTC)
 
 
-def test_past_reset_pauses_then_resumes_without_leaving_metadata() -> None:
-    reset = int((NOW - timedelta(minutes=10)).timestamp())
-    agent = ready_agent()
-    agent.update(status="error", errorReason=structured(reset), errorAt=stamp(FAILURE))
-    desk = MetadataPauseDesk(agent)
-    first = pauses.reconcile_pauses(desk, [agent], NOW)
-    assert first == {"agent-a": "paused"}
-    assert desk.agent["status"] == "paused"
-    second = pauses.reconcile_pauses(desk, [agent], NOW)
-    assert second == {"agent-a": "resumed"}
-    assert desk.agent["status"] == "idle"
-    assert pauses.pause_reason(desk.agent) == ""
-    assert [kind for kind, _ in desk.writes if kind in {"pause", "resume"}] == [
-        "pause",
-        "resume",
-    ]
-
-
 def test_run_aware_stale_metadata_is_repaired() -> None:
     agent = ready_agent()
     agent["metadata"][pauses.PAUSE_REASON] = pauses.MODEL_UNAVAILABLE

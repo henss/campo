@@ -144,7 +144,9 @@ def issue_id(record: Mapping[str, Any]) -> str | None:
 def _observed(record: Mapping[str, Any], *, agent: bool = False) -> datetime | None:
     keys: tuple[str, ...] = ("finishedAt", "errorAt", "failedAt", "startedAt")
     if agent:
-        keys = ("errorAt", "failedAt", "finishedAt", "startedAt", "updatedAt")
+        # Never updatedAt: any metadata write moves it, so an old wall-clock
+        # "resets 7:50am" would resolve to a new time in the future.
+        keys = ("errorAt", "failedAt", "finishedAt", "startedAt")
     for key in keys:
         if (result := moment(record.get(key))) is not None:
             return result
@@ -154,7 +156,9 @@ def _observed(record: Mapping[str, Any], *, agent: bool = False) -> datetime | N
             for field_name in keys:
                 if (result := moment(nested.get(field_name))) is not None:
                     return result
-    return None
+    # Last resort. Paperclip also moves this on skipped timer checks, so callers
+    # pass the failed run's time when the run ledger still has it.
+    return moment(record.get("lastHeartbeatAt")) if agent else None
 
 
 def parse_message(  # noqa: PLR0913 -- run/agent identity and trust inputs
@@ -230,7 +234,9 @@ def classify_run(run: Mapping[str, Any]) -> Hit | None:
     )
 
 
-def classify_agent(agent: Mapping[str, Any]) -> Hit | None:
+def classify_agent(
+    agent: Mapping[str, Any], failed_at: datetime | None = None
+) -> Hit | None:
     """Classify an agent error with the same parser as a run error."""
     text = agent.get("errorReason")
     if not isinstance(text, str):
@@ -242,7 +248,7 @@ def classify_agent(agent: Mapping[str, Any]) -> Hit | None:
     )
     return parse_message(
         text,
-        _observed(agent, agent=True),
+        failed_at or _observed(agent, agent=True),
         run_id=str(nested["id"]) if nested.get("id") else None,
         agent_id=str(agent["id"]) if agent.get("id") else None,
         issue=issue_id(nested) or issue_id(agent),

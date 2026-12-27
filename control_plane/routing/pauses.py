@@ -19,6 +19,9 @@ MODEL = availability.MODEL
 PAUSE_REASON = "campoPauseReason"
 RESUMES_AT = "campoResumesAt"
 LIMIT_RUN_ID = "campoLimitRunId"
+# When the failure behind the last quota pause happened. Written with the pause
+# and never removed, so that one failure cannot pause the agent a second time.
+FAILED_AT = "campoLimitFailedAt"
 QUOTA = "quota"
 MANUAL = "manual"
 MODEL_UNAVAILABLE = "model_unavailable"
@@ -46,6 +49,7 @@ class QuotaPause:
     resumes_at: datetime
     reason: str = QUOTA
     run_id: str | None = None
+    failed_at: datetime | None = None
 
 
 def parse_resets_at(text: str) -> datetime | None:
@@ -77,23 +81,47 @@ def _latest_run_hits(
     return hits, latest
 
 
+def _own_hit(
+    agent: Mapping[str, Any], runs: Iterable[Mapping[str, Any]]
+) -> limits.Hit | None:
+    """Classify errorReason, dated by the failed run that reported it."""
+    reason = str(agent.get("errorReason") or "").strip().removesuffix("…")
+    if not reason:
+        return None
+    times = [
+        when
+        for run in runs
+        if str(run.get("agentId")) == str(agent["id"])
+        and run.get("status") == "failed"
+        and str(run.get("error") or "").strip().startswith(reason)
+        and (when := limits.moment(run.get("finishedAt") or run.get("startedAt")))
+    ]
+    return limits.classify_agent(agent, max(times, default=None))
+
+
+def _already_handled(agent: Mapping[str, Any], hit: limits.Hit) -> bool:
+    handled = availability.moment((agent.get("metadata") or {}).get(FAILED_AT))
+    return (
+        handled is not None
+        and hit.observed_at is not None
+        and hit.observed_at <= handled
+    )
+
+
 def quota_pauses(  # noqa: C901 -- native pause and group recovery rules
     agents: Iterable[Mapping[str, Any]],
     now: datetime,
     runs: Iterable[Mapping[str, Any]] = (),
     agent_groups: Mapping[str, str] | None = None,
-    *,
-    include_due: bool = False,
 ) -> list[QuotaPause]:
-    """Return error/idle members with a provider-named reset.
+    """Return error/idle members whose provider-named reset is still ahead.
 
-    The default keeps the old future-only query for callers that use it as a
-    preview. Reconciliation passes ``include_due=True`` so an already-past
-    reset goes through native pause, settlement, and resume rather than being
-    stranded in ``error``.
+    A past reset never pauses: errorReason outlives resume, so it would pause
+    and resume on every tick. ``elapsed_errors`` recovers agents in ``error``.
     """
     rows = list(agents)
-    run_hits, latest = _latest_run_hits(runs)
+    run_rows = list(runs)
+    run_hits, latest = _latest_run_hits(run_rows)
     group_hits: dict[str, limits.Hit] = {}
     if agent_groups:
         for who, run_hit in run_hits.items():
@@ -115,23 +143,12 @@ def quota_pauses(  # noqa: C901 -- native pause and group recovery rules
             # A settled agent with Campo-owned metadata is repaired by the
             # run-aware path above; legacy direct calls leave it untouched.
             continue
-        own = limits.classify_agent(agent) if agent.get("errorReason") else None
-        hit: limits.Hit | None = own or run_hits.get(who)
+        hit = _own_hit(agent, run_rows) or run_hits.get(who)
         if hit is None and agent_groups:
             hit = group_hits.get(agent_groups.get(who, ""))
-        # An idle member with only an older, unassociated heartbeat failure is
-        # already handled by the cooldown ledger. A task-linked run is the
-        # recovery path, and its group can include idle agents outside a pool.
-        if (
-            agent.get("status") == "idle"
-            and not agent.get("errorReason")
-            and not (
-                hit is not None
-                and hit.issue_id
-                and hit.reset is not None
-                and hit.reset <= now
-            )
-        ):
+        # An idle member with only a heartbeat failure is already handled by
+        # the cooldown ledger.
+        if agent.get("status") == "idle" and not agent.get("errorReason"):
             continue
         if hit is None or hit.kind != limits.PROVIDER_429 or hit.reset is None:
             continue
@@ -145,9 +162,45 @@ def quota_pauses(  # noqa: C901 -- native pause and group recovery rules
             and availability.when(current) > hit.observed_at
         ):
             continue
-        if not include_due and hit.reset <= now:
+        if hit.reset <= now or _already_handled(agent, hit):
             continue
-        out.append(QuotaPause(who, hit.reset, QUOTA, hit.source_run_id))
+        # The agent's own stamp can trail the run that reported the failure.
+        seen = (hit.observed_at, availability.moment(agent.get("lastHeartbeatAt")))
+        failed_at = max((when for when in seen if when), default=None)
+        out.append(QuotaPause(who, hit.reset, QUOTA, hit.source_run_id, failed_at))
+    return out
+
+
+def elapsed_errors(
+    agents: Iterable[Mapping[str, Any]],
+    now: datetime,
+    runs: Iterable[Mapping[str, Any]] = (),
+) -> list[str]:
+    """Agents still in ``error`` for their own provider limit, now reset."""
+    run_rows = list(runs)
+    run_hits, _ = _latest_run_hits(run_rows)
+    out: list[str] = []
+    for agent in agents:
+        if (
+            agent.get("pausedAt")
+            or agent.get("status") != "error"
+            or agent.get("lifecycleState") in TRANSITIONAL_LIFECYCLE
+            or pause_reason(agent)
+        ):
+            continue
+        # An unrelated errorReason is not ours to clear, whatever older runs say.
+        hit = (
+            _own_hit(agent, run_rows)
+            if agent.get("errorReason")
+            else run_hits.get(str(agent["id"]))
+        )
+        if (
+            hit is not None
+            and hit.kind == limits.PROVIDER_429
+            and hit.reset is not None
+            and hit.reset <= now
+        ):
+            out.append(str(agent["id"]))
     return out
 
 
@@ -224,6 +277,10 @@ def _stale(agent: Mapping[str, Any]) -> bool:
     )
 
 
+def _stamp(value: datetime) -> str:
+    return value.isoformat().replace("+00:00", "Z")
+
+
 def _clear_stale(api: Call, agent: dict[str, Any]) -> None:
     metadata = dict(agent.get("metadata") or {})
     for key in (PAUSE_REASON, RESUMES_AT, LIMIT_RUN_ID):
@@ -271,7 +328,14 @@ def reconcile_pauses(  # noqa: C901, PLR0913 -- routing inputs and recovery rule
             return seen[url]
 
         cached_probe = _cached
-    for pause in quota_pauses(current, now, run_rows, agent_groups, include_due=True):
+    for who in elapsed_errors(current, now, run_rows):
+        try:
+            api(f"/api/agents/{who}/clear-error", method="POST")
+            by_id[who].update(status="idle", errorReason=None)
+            done[who] = "cleared"
+        except Exception as error:
+            done[who] = f"failed: {error}"
+    for pause in quota_pauses(current, now, run_rows, agent_groups):
         _apply(
             api,
             by_id,
@@ -281,6 +345,7 @@ def reconcile_pauses(  # noqa: C901, PLR0913 -- routing inputs and recovery rule
             pause.resumes_at,
             pause.run_id,
             QUOTA,
+            pause.failed_at,
         )
     if local is not None and cached_probe is not None:
         for who in model_pauses(current, local, cached_probe):
@@ -302,12 +367,13 @@ def _apply(  # noqa: PLR0913 -- one native action and its optional audit fields
     when: datetime | None,
     run_id: str | None = None,
     reason: str | None = None,
+    failed_at: datetime | None = None,
 ) -> None:
     if done.get(who) in {"paused", "resumed"} or done.get(who, "").startswith("failed"):
         return
     try:
         if action == "pause":
-            _write_pause(api, by_id[who], when, run_id, reason)
+            _write_pause(api, by_id[who], when, run_id, reason, failed_at)
         else:
             _clear_pause(api, by_id[who])
         done[who] = action + "d"
@@ -315,12 +381,13 @@ def _apply(  # noqa: PLR0913 -- one native action and its optional audit fields
         done[who] = f"failed: {error}"
 
 
-def _write_pause(
+def _write_pause(  # noqa: PLR0913 -- one pause and its audit fields
     api: Call,
     agent: dict[str, Any],
     when: datetime | None,
     run_id: str | None = None,
     reason: str | None = None,
+    failed_at: datetime | None = None,
 ) -> None:
     api(f"/api/agents/{agent['id']}/pause", method="POST")
     metadata = dict(agent.get("metadata") or {})
@@ -328,13 +395,15 @@ def _write_pause(
         QUOTA if when is not None else MODEL_UNAVAILABLE
     )
     if when is not None:
-        metadata[RESUMES_AT] = when.isoformat().replace("+00:00", "Z")
+        metadata[RESUMES_AT] = _stamp(when)
     else:
         metadata.pop(RESUMES_AT, None)
     if run_id:
         metadata[LIMIT_RUN_ID] = run_id
     else:
         metadata.pop(LIMIT_RUN_ID, None)
+    if failed_at is not None:
+        metadata[FAILED_AT] = _stamp(failed_at)
     try:
         api(f"/api/agents/{agent['id']}", {"metadata": metadata}, "PATCH")
     except Exception:
@@ -345,7 +414,19 @@ def _write_pause(
 
 
 def _clear_pause(api: Call, agent: dict[str, Any]) -> None:
-    api(f"/api/agents/{agent['id']}/resume", method="POST")
+    after = api(f"/api/agents/{agent['id']}/resume", method="POST")
+    # Paperclip answers 200 and changes nothing for a paused agent whose
+    # lifecycleState is already "ready". Keep the pause record and say so.
+    if (
+        isinstance(after, Mapping)
+        and after.get("status") == "paused"
+        and after.get("lifecycleState") not in TRANSITIONAL_LIFECYCLE
+    ):
+        raise RuntimeError(
+            "resume had no effect: the agent is still paused "
+            f"(lifecycleState={after.get('lifecycleState')}, "
+            f"pauseReason={after.get('pauseReason')})"
+        )
     metadata = dict(agent.get("metadata") or {})
     for key in (PAUSE_REASON, RESUMES_AT, LIMIT_RUN_ID):
         metadata.pop(key, None)
