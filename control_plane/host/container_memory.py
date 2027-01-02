@@ -22,15 +22,13 @@ the split always fits. Render and doctor must run on the target host:
 cgroup memory limit, so rendering elsewhere sizes limits for the
 wrong machine.
 
-Reading memory: this module uses the shared byte parser in
-`control_plane/common/meminfo.py` (the same one preflight and the
-sandbox guest doctor use), converted to MiB. `psutil.virtual_memory()`
+Reading memory: this module uses the byte parser in
+`control_plane/common/meminfo.py`, converted to MiB. `psutil.virtual_memory()`
 and `os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")` were
 considered and rejected: psutil is not a dependency and reports no
 `MemAvailable` equivalent the doctor check can rely on, while sysconf
 gives total pages only, with no available-memory figure. The kernel's
-`MemAvailable` is what both the split and the doctor warning need,
-and a third copy of the parser is no longer needed.
+`MemAvailable` is what both the split and the doctor warning need.
 """
 
 from pathlib import Path

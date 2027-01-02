@@ -1,9 +1,8 @@
-"""Parse /proc/meminfo once, in bytes, for host and sandbox checks.
+"""Parse /proc/meminfo into bytes.
 
-Three callers used to carry near-copies of this parser. The host render
-and doctor paths need MiB, preflight needs bytes, and the sandbox guest
-doctor needs only four counters in bytes. Keeping the byte parse here
-leaves each caller with only its unit or key selection.
+Only connected-host memory sizing (`control_plane/host/container_memory.py`)
+uses this parser today; keeping the raw byte parse here leaves unit and key
+selection with each caller so other host or sandbox checks can reuse it later.
 
 This reads the host's /proc/meminfo, not a cgroup limit: inside a
 container, MemTotal still reports the host total even when

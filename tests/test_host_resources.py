@@ -20,6 +20,14 @@ def _write(path: Path, data: dict[str, Any]) -> Path:
     return path
 
 
+def _meminfo(tmp_path: Path) -> Path:
+    info = tmp_path / "host-meminfo"
+    info.write_text(
+        "MemTotal: 16777216 kB\nMemAvailable: 12582912 kB\n", encoding="utf-8"
+    )
+    return info
+
+
 def _host(
     tmp_path: Path,
     *,
@@ -60,7 +68,7 @@ def test_default_render_unchanged(
 ) -> None:
     cfg = _load(tmp_path, _host(tmp_path))
     patch_mem_limit(monkeypatch)
-    out = render.render_all(cfg, repo_root=REPO_ROOT)
+    out = render.render_all(cfg, repo_root=REPO_ROOT, meminfo_path=_meminfo(tmp_path))
     svc = yaml.safe_load(Path(out["hermes_compose"]).read_text())["services"][
         "hermes-lead"
     ]
@@ -84,7 +92,7 @@ def test_profile_override_wins_per_field(
         ),
     )
     patch_mem_limit(monkeypatch)
-    out = render.render_all(cfg, repo_root=REPO_ROOT)
+    out = render.render_all(cfg, repo_root=REPO_ROOT, meminfo_path=_meminfo(tmp_path))
     svc = yaml.safe_load(Path(out["hermes_compose"]).read_text())["services"][
         "hermes-lead"
     ]
@@ -105,7 +113,7 @@ def test_hermes_resources_apply_to_all_profiles(
         ),
     )
     patch_mem_limit(monkeypatch)
-    out = render.render_all(cfg, repo_root=REPO_ROOT)
+    out = render.render_all(cfg, repo_root=REPO_ROOT, meminfo_path=_meminfo(tmp_path))
     svc = yaml.safe_load(Path(out["hermes_compose"]).read_text())["services"][
         "hermes-lead"
     ]
@@ -128,7 +136,7 @@ def test_hiring_slots_use_hiring_then_hermes(
         ),
     )
     patch_mem_limit(monkeypatch)
-    out = render.render_all(cfg, repo_root=REPO_ROOT)
+    out = render.render_all(cfg, repo_root=REPO_ROOT, meminfo_path=_meminfo(tmp_path))
     slot = yaml.safe_load(Path(out["hire_compose"]).read_text())["services"][
         "hire-slot-1"
     ]
@@ -149,7 +157,7 @@ def test_hiring_default_unchanged_when_no_resources(
 ) -> None:
     cfg = _load(tmp_path, _host(tmp_path, hiring_cfg={}))
     patch_mem_limit(monkeypatch)
-    out = render.render_all(cfg, repo_root=REPO_ROOT)
+    out = render.render_all(cfg, repo_root=REPO_ROOT, meminfo_path=_meminfo(tmp_path))
     slot = yaml.safe_load(Path(out["hire_compose"]).read_text())["services"][
         "hire-slot-1"
     ]
@@ -437,7 +445,7 @@ def test_one_override_leaves_other_containers_unchanged(
     )
     cfg = _load(tmp_path, raw)
     counts = patch_mem_limit(monkeypatch)
-    out = render.render_all(cfg, repo_root=REPO_ROOT)
+    out = render.render_all(cfg, repo_root=REPO_ROOT, meminfo_path=_meminfo(tmp_path))
     assert counts == [2]  # default still sized over the full count
     services = yaml.safe_load(Path(out["hermes_compose"]).read_text())["services"]
     assert (
