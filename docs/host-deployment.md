@@ -207,9 +207,9 @@ Set `hermes.runtime` in your host YAML to pick how Hermes runs:
 - **`runtime: container`:** Writes `hermes/compose.yaml` using the pinned
   `ghcr.io/henss/campo/hermes-managed` image, mounts each profile at `/opt/data`, maps
   the container's `hermes` UID/GID to the host profile directory owner so non-root
-  operators keep access across upgrades, and applies per-container safety limits
-  (`1536m` memory, `512` PIDs, and `no-new-privileges:true`). Pick this for container
-  filesystem bounds and uniform image upgrades.
+  operators keep access across upgrades, and applies per-container safety limits (a
+  host-sized memory limit, `512` PIDs, and `no-new-privileges:true`). Pick this for
+  container filesystem bounds and uniform image upgrades.
 
 ### Container resource limits
 
@@ -237,22 +237,23 @@ hiring:
 ```
 
 Each field resolves on its own. Omit a field (or `resources` entirely) and that limit
-keeps today's default: host-sized `mem_limit`, `pids_limit: 512`, and no `shm_size` key.
-The rendered Compose stays byte-identical and upgrading recreates nothing. Size the
-default over the full container count (standing profiles plus pre-warmed hiring slots).
-One override never changes the share of the other containers. Sizes use strict strings
-of digits followed by `m` or `g` (`512m`, `1g`); Campo rejects bare numbers, decimals,
-other units, and null, and `4g` renders the same as `4096m`. `pids_limit` is a plain
-integer. Campo validates at config load: memory 512m to 64g, PIDs 128 to 4096, and
-shared memory 64m to 8g and at most half of the effective `mem_limit` (without an
-explicit `mem_limit`, at most 768m; set `mem_limit` to allow more). Campo rejects
-unknown keys, zero, negative values (including `-1` for unlimited), booleans, and bad
-units. Campo also rejects `resources` with `hermes.runtime: host`, since no container
-would apply it. The container memory limit covers shared memory, and the limits add no
-`ipc: host`, privilege, capability, seccomp, or mount changes. Apply refuses an explicit
-`mem_limit` above what the host can contain (at most the RAM left after the reserve,
-with a 1536m floor), and `campo host plan` shows the same as a warning; config load
-doesn't treat it as an error.
+uses the default: host-sized `mem_limit`, `pids_limit: 512`, and no `shm_size` key.
+Upgrading from an earlier release that rendered the fixed `1536m` default changes the
+rendered `mem_limit` and recreates active containers on apply. Size the default over the
+full container count (standing profiles plus pre-warmed hiring slots). One override
+never changes the share of the other containers. Sizes use strict strings of digits
+followed by `m` or `g` (`512m`, `1g`); Campo rejects bare numbers, decimals, other
+units, and null, and `4g` renders the same as `4096m`. `pids_limit` is a plain integer.
+Campo validates at config load: memory 512m to 64g, PIDs 128 to 4096, and shared memory
+64m to 8g and at most half of the effective `mem_limit` (without an explicit
+`mem_limit`, at most 768m; set `mem_limit` to allow more). Campo rejects unknown keys,
+zero, negative values (including `-1` for unlimited), booleans, and bad units. Campo
+also rejects `resources` with `hermes.runtime: host`, since no container would apply it.
+The container memory limit covers shared memory, and the limits add no `ipc: host`,
+privilege, capability, seccomp, or mount changes. Apply refuses an explicit `mem_limit`
+above what the host can contain (at most the RAM left after the reserve, with a 1536m
+floor), and `campo host plan` shows the same as a warning; config load doesn't treat it
+as an error.
 
 `campo host plan` shows the effective limits for each profile and for hiring slots, and
 `campo host doctor` sums the effective limits for the host-memory warning instead of
@@ -270,13 +271,6 @@ Memory and PIDs address the reported crashes. A headless browser also needs more
 memory than Docker's 64m default. For a browser-enabled profile, set `shm_size: 1g` with
 an explicit `mem_limit` of at least `2g` (the example above uses `4g`, so the
 shared-memory cap reaches 2g), and raise `pids_limit` if the workload forks.
-
-The pinned `nousresearch/hermes-agent` base ships a pinned full Chromium
-(`PLAYWRIGHT_BROWSERS_PATH=/opt/hermes/tools`), revision 1248, matching
-`playwright-core` 1.64.0. The image includes no headless shell, so Playwright's default
-headless launch fails; use `channel: 'chromium'`. A worker container check used a
-different image digest than the connected-host pin, so repeat the check on the pinned
-image.
 
 Playwright passes `--disable-dev-shm-usage` by default, so raising `shm_size` alone may
 not help. To use the larger `/dev/shm`, also pass

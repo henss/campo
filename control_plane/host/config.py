@@ -467,7 +467,9 @@ def load(
         | {paperclip.port}
         | ({feedback.port} if feedback.enabled else set()),
     )
-    validate_hiring_resources(hiring.resources, hermes.resources)
+    validate_hiring_resources(
+        hiring.resources, hermes.resources, enabled=hiring.enabled
+    )
     return HostConfig(
         allowance=allowance_settings(
             data.get("routing", {}), hermes.profiles, delivery.routing_file

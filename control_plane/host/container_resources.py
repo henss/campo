@@ -265,13 +265,15 @@ def validate_merged(resources: ContainerResources, label: str) -> None:
 
 
 def validate_hiring_resources(
-    hiring_resources: ContainerResources, hermes_resources: ContainerResources
+    hiring_resources: ContainerResources,
+    hermes_resources: ContainerResources,
+    *,
+    enabled: bool = False,
 ) -> None:
-    """Check the merged hiring limits (only when hiring sets any)."""
-    if not hiring_resources.is_empty():
-        validate_merged(
-            merge_resources(hiring_resources, hermes_resources), "hiring.resources"
-        )
+    """Check merged hiring limits when hiring is enabled or sets any."""
+    if enabled or not hiring_resources.is_empty():
+        merged = merge_resources(hiring_resources, hermes_resources)
+        validate_merged(merged, "hiring.resources")
 
 
 def agent_count(config: HostConfig) -> int:
