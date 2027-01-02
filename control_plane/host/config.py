@@ -15,6 +15,12 @@ from typing import Any
 from control_plane.common.constants import validate_slug, xdg_state_dir
 from control_plane.common.yaml_io import read_yaml
 from control_plane.host import approvals, browser_config
+from control_plane.host.container_resources import (
+    ContainerResources,
+    parse_profile_resources,
+    parse_resources_checked,
+    validate_hiring_resources,
+)
 from control_plane.host.delivery import (
     DEFAULT_DELIVERY_INTERVAL_MINUTES as DEFAULT_DELIVERY_INTERVAL_MINUTES,
 )
@@ -114,6 +120,8 @@ class HermesProfile:  # pylint: disable=too-many-instance-attributes
     dump_retention: DumpRetention | None = None
     readonly_mounts: tuple[ReadonlyMount, ...] = ()
     approvals: str | None = None
+    # Container-only limits; wins per field over hermes.resources.
+    resources: ContainerResources = field(default_factory=ContainerResources)
 
 
 @dataclass(frozen=True)
@@ -187,13 +195,14 @@ def _parse_profile_git(raw: Any, label: str) -> GitIdentity | None:
     )
 
 
-def _parse_profiles(
+def _parse_profiles(  # noqa: PLR0913 -- shared model catalog plus runtime context
     hermes: dict[str, Any],
     base_dir: Path,
     models: dict[str, ModelBinding],
     default_model: str | None,
     *,
     runtime: str = "host",
+    hermes_resources: ContainerResources,
 ) -> tuple[HermesProfile, ...]:
     raw = hermes.get("profiles")
     default_approvals = approvals.parse_approvals(hermes, "hermes")
@@ -223,6 +232,7 @@ def _parse_profiles(
                 "zulip",
                 "paperclip",
                 "approvals",
+                "resources",
             },
             label,
         )
@@ -258,6 +268,7 @@ def _parse_profiles(
                 f"{label}.paperclip.mcp_enabled conflicts with {label}.mcp_servers.paperclip; "
                 "set paperclip.mcp_enabled: false or configure only one"
             )
+        resources = parse_profile_resources(data, label, runtime, hermes_resources)
         profiles.append(
             HermesProfile(
                 id=pid,
@@ -279,6 +290,7 @@ def _parse_profiles(
                 archive_retention=parse_archives(data, label),
                 dump_retention=parse_retention(data, label),
                 approvals=approvals.parse_approvals(data, label) or default_approvals,
+                resources=resources,
             )
         )
     return tuple(profiles)
@@ -301,6 +313,7 @@ def _parse_hermes(
             "approvals",
             "include_campo_rules",
             "internal_tls",
+            "resources",
         },
         "hermes",
     )
@@ -324,7 +337,19 @@ def _parse_hermes(
         raise ValueError(
             "hermes.internal_tls is only supported when hermes.runtime is container"
         )
-    profiles = _parse_profiles(data, base_dir, models, default_model, runtime=runtime)
+    resources = parse_resources_checked(
+        data.get("resources"), "hermes.resources", runtime=runtime
+    )
+    # shm vs mem is checked on the merged profile/hiring values below,
+    # not on this layer alone: a profile may raise mem_limit.
+    profiles = _parse_profiles(
+        data,
+        base_dir,
+        models,
+        default_model,
+        runtime=runtime,
+        hermes_resources=resources,
+    )
     return HermesConfig(
         runtime=runtime,
         executable=executable,
@@ -333,6 +358,7 @@ def _parse_hermes(
         image=image,
         include_campo_rules=include_rules,
         internal_tls=internal_tls if runtime == "container" else False,
+        resources=resources,
     )
 
 
@@ -440,6 +466,9 @@ def load(
         reserved_ports={p.port for p in hermes.profiles}
         | {paperclip.port}
         | ({feedback.port} if feedback.enabled else set()),
+    )
+    validate_hiring_resources(
+        hiring.resources, hermes.resources, enabled=hiring.enabled
     )
     return HostConfig(
         allowance=allowance_settings(

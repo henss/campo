@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from control_plane.host import cli, config, render
+from tests.host_mem_limit import patch_mem_limit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -199,7 +200,9 @@ def test_render_host_mode_writes_units_and_preserves_secrets(tmp_path: Path) -> 
     assert lead_env.read_text(encoding="utf-8") == lead_env_first
 
 
-def test_render_container_mode_writes_hermes_compose(tmp_path: Path) -> None:
+def test_render_container_mode_writes_hermes_compose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     raw = _sample_host_dict(tmp_path, runtime="container")
     raw["hermes"]["executable"] = "/opt/hermes/bin/hermes"
     raw["hermes"]["profiles"][0]["git"] = {
@@ -208,7 +211,11 @@ def test_render_container_mode_writes_hermes_compose(tmp_path: Path) -> None:
     }
     raw["zulip"] = {"enabled": False}
     cfg = config.load(_write_yaml(tmp_path / "container.yml", raw))
+    # Two standing profiles, no hiring slots: the limit is derived from
+    # host RAM for exactly those two containers, not a fixed 1536m.
+    counts = patch_mem_limit(monkeypatch)
     rendered = render.render_all(cfg, repo_root=REPO_ROOT)
+    assert counts == [2]
 
     assert rendered["hermes_runtime"] == "container"
     assert rendered["systemd_units"] == []
@@ -242,7 +249,7 @@ def test_render_container_mode_writes_hermes_compose(tmp_path: Path) -> None:
     assert lead_svc["command"] == ["gateway", "run"]
     assert lead_svc["ports"] == ["127.0.0.1:8642:8642"]
     assert lead_svc["networks"] == ["campo_host"]
-    assert lead_svc["mem_limit"] == "1536m"
+    assert lead_svc["mem_limit"] == "3072m"
     assert lead_svc["pids_limit"] == 512
     assert lead_svc["security_opt"] == ["no-new-privileges:true"]
     assert lead_svc["environment"]["PAPERCLIP_API_URL"] == "http://paperclip:3100"
@@ -405,7 +412,10 @@ def test_apply_live_invokes_hermes_compose_for_container_runtime(
     raw = _sample_host_dict(tmp_path, runtime="container")
     raw["hiring"] = {"enabled": True}
     cfg = config.load(_write_yaml(tmp_path / "container.yml", raw))
+    # Two standing profiles plus two hiring slots share one calculation.
+    counts = patch_mem_limit(monkeypatch)
     rendered = render.render_all(cfg, repo_root=REPO_ROOT)
+    assert counts == [4]
     calls: list[list[str]] = []
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")

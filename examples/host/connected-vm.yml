@@ -60,6 +60,14 @@ hermes:
   # Paperclip reaches native host Hermes over the Linux Docker bridge, set this to
   # your Docker bridge gateway IP (for example, 172.17.0.1) rather than 0.0.0.0.
   listen_host: 127.0.0.1
+  # Optional container-only resource limits (runtime: container only). Each field
+  # falls back per field: profile, then hermes, then the default (host-sized
+  # mem_limit, pids_limit 512, no shm_size). Memory 512m-64g, PIDs 128-4096,
+  # shm_size 64m-8g, at most half of the effective mem_limit (768m without one).
+  # resources:
+  #   mem_limit: 4g
+  #   pids_limit: 1024
+  #   shm_size: 1g # browser workloads: at most half of mem_limit (768m without one)
   # Automatically include Campo's reuse-first, plain-English, and four-lens review
   # rules in every profile's SOUL.md and register native Paperclip/quality skills.
   include_campo_rules: true
@@ -171,7 +179,6 @@ git_provider:
   # Provide a scoped token via GITHUB_TOKEN or a private 0600 file:
   token_env: GITHUB_TOKEN
   # token_file: ~/.config/campo/github.token
-
 # Pull-request review sync timer: enabled automatically when git_provider.repository,
 # paperclip.company_id, and paperclip.project_id are set (set enabled: false to opt out).
 # routing_file defaults to a generated <state_dir>/delivery/routing.json, and
@@ -198,6 +205,8 @@ git_provider:
 # with no PAPERCLIP_API_KEY or GitHub token mounted by default.
 # hiring:
 #   enabled: true
+#   # Optional per-slot limits; fall back per field to hermes.resources, then defaults.
+#   # resources: {mem_limit: 4g, pids_limit: 1024, shm_size: 1g}
 #   slots: 2
 #   base_gateway_port: 8650
 #   base_dashboard_port: 9150

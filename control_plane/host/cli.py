@@ -8,14 +8,22 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from control_plane.common.constants import CheckResult
-from control_plane.host import approvals, browser, cli_output, readonly_mounts
+from control_plane.host import (
+    approvals,
+    browser,
+    cli_output,
+    container_memory,
+    readonly_mounts,
+)
 from control_plane.host.cli_output import print_doctor, print_plan
 from control_plane.host.cli_parser import build_parser
 from control_plane.host.compose_project import retire_legacy_containers_if_marked
 from control_plane.host.config import HostConfig, load
+from control_plane.host.container_resources import doctor_memory_results
 from control_plane.host.delivery import (
     check_systemd_linger,
     default_routing_path,
@@ -107,7 +115,9 @@ def _probe_zulip_server(config: HostConfig) -> tuple[str, tuple[bool, str]]:
     return url, _http_health(url)
 
 
-def run_doctor(config: HostConfig) -> list[CheckResult]:
+def run_doctor(
+    config: HostConfig, *, meminfo_path: Path = container_memory.MEMINFO
+) -> list[CheckResult]:
     """Check Docker, Paperclip, each Hermes identity, and optional Git provider auth."""
     results = readonly_mounts.doctor(config) + approvals.approval_checks(config)
     docker_bin = shutil.which("docker")
@@ -226,6 +236,7 @@ def run_doctor(config: HostConfig) -> list[CheckResult]:
         linger_check = check_systemd_linger()
         if linger_check is not None:
             results.append(linger_check)
+    results.extend(doctor_memory_results(config, meminfo_path=meminfo_path))
     results.extend(doctor_discussions(config))
     results.extend(doctor_scorecard(config))
     results.extend(doctor_internal_tls(config))

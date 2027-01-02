@@ -7,18 +7,31 @@ import json
 import os
 import secrets
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from control_plane.common.constants import CheckResult
 from control_plane.common.yaml_io import write_private_once
+from control_plane.host import container_memory
 from control_plane.host.compose_project import (
     compose_project_name,
     detect_legacy_volumes,
     legacy_volume_specs,
     write_compose_yaml,
 )
+from control_plane.host.container_resources import (
+    ContainerResources,
+    hiring_effective,
+    parse_resources_checked,
+)
+from control_plane.host.hiring_routes import (
+    hire_tls_upstreams as hire_tls_upstreams,
+)
+from control_plane.host.hiring_routes import (
+    render_slot_routes_cfg as _render_slot_routes_cfg,
+)
+from control_plane.host.hiring_routes import slot_ports as slot_ports
 from control_plane.host.internal_tls import INTERNAL_TLS_PROXY_HOST
 
 if TYPE_CHECKING:
@@ -44,12 +57,9 @@ MAX_PORT = 65535
 # Fixed in-slot loopback listeners inside `hermes-managed` (also used in routes.cfg).
 SLOT_INTERNAL_DASHBOARD_PORT = 9119
 SLOT_INTERNAL_GATEWAY_PORT = 18642
-# Cap each slot at 1536 MiB RAM / 512 PIDs so two pre-warmed slots share an 8+ GiB
-# VM alongside Paperclip and standing profiles without exhausting host memory or PIDs.
-# Lower values risk OOM kills or EAGAIN during pytest/node worker pools; higher values
-# let runaway hires starve the host. Test a real hired-slot build+test run before tuning.
-SLOT_MEM_LIMIT = "1536m"
-SLOT_PIDS_LIMIT = 512
+# Memory and PID limits come from the single resolver in
+# container_resources.py (host-sized default over all containers, 512
+# PIDs); a fixed 1536 MiB cap killed a headless browser in a hired slot.
 POLICY_MOUNT_PATH = "/etc/paperclip/hire-policy.json"
 HIRE_ROUTES_CONFIG_DIGEST_LABEL = "org.campo.routes-config-sha256"
 HIRING_KEYS = frozenset(
@@ -62,6 +72,7 @@ HIRING_KEYS = frozenset(
         "allow_reporting_line_hires",
         "model_env_file",
         "task_bridge_dir",
+        "resources",
     }
 )
 
@@ -78,6 +89,8 @@ class HiringConfig:  # pylint: disable=too-many-instance-attributes
     allow_reporting_line_hires: bool = True
     model_env_file: Path | None = None
     task_bridge_dir: Path | None = None
+    # Container-only limits; wins per field over hermes.resources.
+    resources: ContainerResources = field(default_factory=ContainerResources)
 
 
 def _mapping(value: Any, allowed: frozenset[str], label: str) -> dict[str, Any]:
@@ -121,8 +134,11 @@ def parse_hiring_config(
     enabled = data.get("enabled", False)
     if type(enabled) is not bool:
         raise ValueError("hiring.enabled must be true or false")
+    resources = parse_resources_checked(
+        data.get("resources"), "hiring.resources", runtime=runtime
+    )
     if not enabled:
-        return HiringConfig(enabled=False)
+        return HiringConfig(enabled=False, resources=resources)
     if runtime != "container":
         raise ValueError("hiring.enabled requires hermes.runtime: 'container'")
     if not internal_tls:
@@ -176,6 +192,7 @@ def parse_hiring_config(
         allow_reporting_line_hires=allow_rl,
         model_env_file=_opt_path(data, "model_env_file", base_dir),
         task_bridge_dir=_opt_path(data, "task_bridge_dir", base_dir),
+        resources=resources,
     )
 
 
@@ -189,57 +206,14 @@ def hire_policy_path(state_dir: Path) -> Path:
     return state_dir / "paperclip" / "hire-policy.json"
 
 
-def slot_ports(cfg: HiringConfig, index: int) -> tuple[int, int]:
-    """Return `(gateway_port, dashboard_port)` for 1-based slot `index`."""
-    offset = index - 1
-    return cfg.base_gateway_port + offset, cfg.base_dashboard_port + offset
-
-
-def hire_tls_upstreams(config: HostConfig) -> list[tuple[int, str, int]]:
-    """Return `(listen_port, upstream_host, upstream_port)` for TLS termination."""
-    if not config.hiring.enabled:
-        return []
-    upstreams: list[tuple[int, str, int]] = []
-    for idx in range(1, config.hiring.slots + 1):
-        gw_port, dash_port = slot_ports(config.hiring, idx)
-        # Target `hire-slot-<idx>` because `hire-slot-<idx>-routes` shares its
-        # network namespace via `network_mode: service:` and has no Docker DNS entry.
-        host = f"hire-slot-{idx}"
-        upstreams.append((gw_port, host, gw_port))
-        upstreams.append((dash_port, host, dash_port))
-    return upstreams
-
-
-def render_slot_routes_cfg(gateway_port: int, dashboard_port: int) -> str:
-    """Render per-slot HAProxy routing with Hermes Dashboard Host rewrite."""
-    return (
-        "defaults\n"
-        "    mode http\n"
-        "    timeout connect 3s\n"
-        # Match nginx INTERNAL_TLS_PROXY_TIMEOUT (300s) so long synchronous
-        # Hermes gateway turns are not cut off early by HAProxy.
-        "    timeout client 300s\n"
-        "    timeout server 300s\n\n"
-        "frontend slot_gateway\n"
-        f"    bind 0.0.0.0:{gateway_port}\n"
-        "    default_backend gateway\n\n"
-        "frontend slot_dashboard\n"
-        f"    bind 0.0.0.0:{dashboard_port}\n"
-        "    default_backend management\n\n"
-        "backend management\n"
-        "    # Hermes Dashboard rejects non-loopback Host headers with HTTP 400.\n"
-        f"    http-request set-header Host 127.0.0.1:{SLOT_INTERNAL_DASHBOARD_PORT}\n"
-        f"    server dashboard 127.0.0.1:{SLOT_INTERNAL_DASHBOARD_PORT}\n\n"
-        "backend gateway\n"
-        f"    server profile 127.0.0.1:{SLOT_INTERNAL_GATEWAY_PORT}\n"
-    )
-
-
-def _slot_services(
+def _slot_services(  # noqa: PLR0913
     config: HostConfig,
     image: str,
     hdir: Path,
     idx: int,
+    *,
+    meminfo_path: Path = container_memory.MEMINFO,
+    default_mib_: int | None = None,
 ) -> tuple[dict[str, Any], str]:
     hc = config.hiring
     gw_port, dash_port = slot_ports(hc, idx)
@@ -250,9 +224,17 @@ def _slot_services(
     token_file = hdir / f"{prefix}-admin.token"
     write_private_once(token_file, secrets.token_urlsafe(32) + "\n")
     routes_file = hdir / f"{prefix}-routes.cfg"
-    routes_cfg = render_slot_routes_cfg(gw_port, dash_port)
+    routes_cfg = _render_slot_routes_cfg(
+        gw_port,
+        dash_port,
+        internal_dashboard_port=SLOT_INTERNAL_DASHBOARD_PORT,
+        internal_gateway_port=SLOT_INTERNAL_GATEWAY_PORT,
+    )
     routes_file.write_text(routes_cfg, encoding="utf-8")
     routes_digest = hashlib.sha256(routes_cfg.encode("utf-8")).hexdigest()
+    effective = hiring_effective(
+        config, meminfo_path=meminfo_path, default_mib_=default_mib_
+    )
 
     # Worker slots stay least-privilege: never mount PAPERCLIP_API_KEY or github.token.
     # Mount only `subpath: active` at /opt/data so the same-UID worker cannot see
@@ -286,13 +268,15 @@ def _slot_services(
         "networks": ["campo_host"],
         "environment": worker_env,
         "volumes": worker_vols,
-        "mem_limit": SLOT_MEM_LIMIT,
-        "pids_limit": SLOT_PIDS_LIMIT,
+        "mem_limit": effective.mem_limit,
+        "pids_limit": effective.pids_limit,
         "security_opt": ["no-new-privileges:true"],
         "restart": "unless-stopped",
     }
     if hc.model_env_file is not None:
         worker_svc["env_file"] = [str(hc.model_env_file)]
+    if effective.shm_size_mib is not None:
+        worker_svc["shm_size"] = effective.shm_size
 
     services: dict[str, Any] = {
         f"{prefix}-store": {
@@ -411,7 +395,12 @@ def apply_hire_policy_to_paperclip(
 
 
 def render_hiring(
-    config: HostConfig, images: dict[str, str], network_name: str
+    config: HostConfig,
+    images: dict[str, str],
+    network_name: str,
+    *,
+    meminfo_path: Path = container_memory.MEMINFO,
+    default_mib_: int | None = None,
 ) -> tuple[Path | None, Path | None]:
     """Render dynamic hiring Compose, per-slot admin tokens, and Paperclip policy."""
     if not config.hiring.enabled:
@@ -423,7 +412,14 @@ def render_hiring(
     services: dict[str, Any] = {}
     volumes: dict[str, Any] = {}
     for idx in range(1, config.hiring.slots + 1):
-        slot_svcs, prefix = _slot_services(config, image, hdir, idx)
+        slot_svcs, prefix = _slot_services(
+            config,
+            image,
+            hdir,
+            idx,
+            meminfo_path=meminfo_path,
+            default_mib_=default_mib_,
+        )
         services.update(slot_svcs)
         volumes[f"{prefix}-data"] = {}
         volumes[f"{prefix}-supervisor"] = {}

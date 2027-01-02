@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from control_plane.common.constants import CheckResult
-from control_plane.host import approvals, readonly_mounts
+from control_plane.host import approvals, container_memory, readonly_mounts
 from control_plane.host.config import HostConfig
+from control_plane.host.container_resources import (
+    explicit_mem_warnings,
+    hiring_effective,
+    profile_effective,
+    shared_default_mib,
+)
 from control_plane.host.delivery_targets import build_plan_sections
 from control_plane.host.discussions.health import build_discussions_plan
 from control_plane.host.forgejo_auth import agent_warnings
@@ -17,7 +24,15 @@ from control_plane.host.paperclip_tools import resolve_tool_preset
 from control_plane.host.render import host_network_name, pinned_images
 
 
-def hermes_plan(config: HostConfig, images: dict[str, str]) -> dict[str, Any]:
+def hermes_plan(
+    config: HostConfig,
+    images: dict[str, str],
+    *,
+    meminfo_path: Path = container_memory.MEMINFO,
+    default_mib_: int | None = None,
+) -> dict[str, Any]:
+    if config.hermes.runtime == "container" and default_mib_ is None:
+        default_mib_ = shared_default_mib(config, meminfo_path=meminfo_path)
     return {
         "runtime": config.hermes.runtime,
         "executable": config.hermes.executable,
@@ -61,15 +76,35 @@ def hermes_plan(config: HostConfig, images: dict[str, str]) -> dict[str, Any]:
                     if p.paperclip is not None and p.paperclip.agent_id is not None
                     else {}
                 ),
+                **(
+                    {
+                        "resources": profile_effective(
+                            config,
+                            p,
+                            meminfo_path=meminfo_path,
+                            default_mib_=default_mib_,
+                        ).as_dict()
+                    }
+                    if config.hermes.runtime == "container"
+                    else {}
+                ),
             }
             for p in config.hermes.profiles
         ],
     }
 
 
-def plan_payload(config: HostConfig) -> dict[str, Any]:
+def plan_payload(
+    config: HostConfig, *, meminfo_path: Path = container_memory.MEMINFO
+) -> dict[str, Any]:
     images = pinned_images()
+    shared_default = (
+        shared_default_mib(config, meminfo_path=meminfo_path)
+        if config.hermes.runtime == "container"
+        else None
+    )
     warnings = agent_warnings(config)
+    warnings.extend(explicit_mem_warnings(config, meminfo_path=meminfo_path))
     warnings.extend(
         f"{check.component} approvals: {check.detail}"
         for check in approvals.approval_checks(config)
@@ -110,7 +145,9 @@ def plan_payload(config: HostConfig) -> dict[str, Any]:
                 else ""
             ),
         },
-        "hermes": hermes_plan(config, images),
+        "hermes": hermes_plan(
+            config, images, meminfo_path=meminfo_path, default_mib_=shared_default
+        ),
         "feedback": {
             "enabled": config.feedback.enabled,
             "mode": config.feedback.mode,
@@ -141,6 +178,15 @@ def plan_payload(config: HostConfig) -> dict[str, Any]:
         "hiring": {
             "enabled": config.hiring.enabled,
             "slots": config.hiring.slots if config.hiring.enabled else 0,
+            **(
+                {
+                    "resources": hiring_effective(
+                        config, meminfo_path=meminfo_path, default_mib_=shared_default
+                    ).as_dict()
+                }
+                if config.hiring.enabled and config.hermes.runtime == "container"
+                else {}
+            ),
         },
     }
 
@@ -164,6 +210,25 @@ def _show_host(payload: dict[str, Any]) -> None:
         print(mount["detail"])
 
 
+def _print_profile_plan(prof: dict[str, Any]) -> None:
+    model_label = (
+        f"{prof['model_key']} ({prof['model']})"
+        if prof.get("model_key")
+        else prof["model"]
+    )
+    print(
+        f"  - {prof['id']} ({prof['role']}, port {prof['port']}): {model_label} "
+        f"approvals={prof['approvals']}"
+    )
+    if prof.get("resources"):
+        res = prof["resources"]
+        print(
+            f"    resources: mem_limit={res.get('mem_limit')} "
+            f"pids_limit={res.get('pids_limit')}"
+            + (f" shm_size={res['shm_size']}" if res.get("shm_size") else "")
+        )
+
+
 def _show_plan(payload: dict[str, Any], *, as_json: bool) -> None:
     """Print `campo host plan` output in JSON or plain-text format."""
     if as_json:
@@ -181,15 +246,9 @@ def _show_plan(payload: dict[str, Any], *, as_json: bool) -> None:
     for warning in payload.get("warnings", []):
         print(f"WARNING: {warning}")
     for prof in hm["profiles"]:
-        model_label = (
-            f"{prof['model_key']} ({prof['model']})"
-            if prof.get("model_key")
-            else prof["model"]
-        )
-        print(
-            f"  - {prof['id']} ({prof['role']}, port {prof['port']}): {model_label} "
-            f"approvals={prof['approvals']}"
-        )
+        _print_profile_plan(prof)
+    if payload.get("hiring", {}).get("resources"):
+        print(f"  Hiring slots resources: {payload['hiring']['resources']}")
     if payload["zulip"]["enabled"]:
         print(
             f"Zulip: {payload['zulip']['url']} (ingress={payload['zulip']['ingress']})"

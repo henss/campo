@@ -12,12 +12,12 @@ from control_plane.catalog.pins import REPO_ROOT
 from control_plane.catalog.pins import pinned_images as pinned_images
 from control_plane.common.constants import xdg_config_dir
 from control_plane.common.yaml_io import write_private_once
-from control_plane.host import browser_config, container_ids
-from control_plane.host.compose_project import (
-    compose_project_name,
-    detect_legacy_paperclip_volumes,
-    paperclip_volume_specs,
-    write_compose_yaml,
+from control_plane.host import (
+    browser_config,
+    compose_project,
+    container_ids,
+    container_memory,
+    container_resources,
 )
 from control_plane.host.config import HermesProfile, HostConfig
 from control_plane.host.delivery import render_delivery_assets
@@ -67,12 +67,7 @@ from control_plane.host.scorecard import (
 from control_plane.host.zulip import profile_zulip_env
 
 CONTAINER_SKILLS_DIR = "/opt/campo-skills"
-# Matches Campo's sandbox worker safety limits (control_plane/sandbox/worker_limits.py
-# and components/agent-runtime/hermes/hire/worker.compose.yml) so a runaway agent cannot
-# exhaust a shared cloud VM's memory or process table. Retest under concurrent builds or
-# browser checks before lowering these defaults.
-CONTAINER_MEM_LIMIT = "1536m"
-CONTAINER_PIDS_LIMIT = 512
+# Memory and PID limits are resolved in container_resources.py (default 512 PIDs).
 
 
 def host_network_name(host_name: str) -> str:
@@ -174,9 +169,9 @@ def paperclip_compose(
     }
     browser_config.update_paperclip_environment(server_service, config)
     compose: dict[str, Any] = {
-        "name": compose_project_name(config.name, "paperclip"),
+        "name": compose_project.compose_project_name(config.name, "paperclip"),
         "services": {"db": db_service, "server": server_service},
-        "volumes": paperclip_volume_specs(frozenset(legacy_volumes)),
+        "volumes": compose_project.paperclip_volume_specs(frozenset(legacy_volumes)),
     }
     if container_runtime:
         # Matches components/orchestration/paperclip/deploy/templates/paperclip.compose.yml.j2:
@@ -235,13 +230,15 @@ def hermes_systemd_unit(
     )
 
 
-def hermes_container_compose(
+def hermes_container_compose(  # noqa: PLR0913
     config: HostConfig,
     images: dict[str, str],
     hermes_root: Path,
     *,
     skills_root: Path | None = None,
     git_auth_dir: Path | None = None,
+    meminfo_path: Path = container_memory.MEMINFO,
+    default_mib_: int | None = None,
 ) -> dict[str, Any]:
     """Render Docker Compose when `hermes.runtime: container` is selected."""
     image = config.hermes.image or images["hermes_managed"]
@@ -276,6 +273,9 @@ def hermes_container_compose(
         if skills_root is not None:
             volumes.append(f"{skills_root}:{CONTAINER_SKILLS_DIR}:ro")
         apply_container_git_auth(config, profile, env, volumes, git_auth_dir)
+        effective = container_resources.profile_effective(
+            config, profile, meminfo_path=meminfo_path, default_mib_=default_mib_
+        )
         svc: dict[str, Any] = {
             "image": image,
             "command": ["gateway", "run"],
@@ -288,8 +288,8 @@ def hermes_container_compose(
                 *(mount.volume() for mount in profile.readonly_mounts),
             ],
             "env_file": [str(profile_dir / "gateway.env")],
-            "mem_limit": CONTAINER_MEM_LIMIT,
-            "pids_limit": CONTAINER_PIDS_LIMIT,
+            "mem_limit": effective.mem_limit,
+            "pids_limit": effective.pids_limit,
             "security_opt": ["no-new-privileges:true"],
             # Depends on curl and the /health HTTP endpoint on API_SERVER_PORT in the
             # pinned hermes-managed image; verify a container boot before bumping Hermes.
@@ -313,10 +313,12 @@ def hermes_container_compose(
         }
         if profile.env_file is not None:
             svc["env_file"].append(str(profile.env_file))
+        if effective.shm_size_mib is not None:
+            svc["shm_size"] = effective.shm_size
         apply_container_ca(config, profile, svc)
         services[f"hermes-{profile.id}"] = svc
     return {
-        "name": compose_project_name(config.name, "hermes"),
+        "name": compose_project.compose_project_name(config.name, "hermes"),
         "services": services,
         "networks": {
             "campo_host": {
@@ -358,8 +360,11 @@ def render_all(
     *,
     systemd_dir: Path | None = None,
     repo_root: Path = REPO_ROOT,
+    meminfo_path: Path = container_memory.MEMINFO,
 ) -> dict[str, Any]:
     """Materialize Compose files, 0600 secret files, Hermes profiles, and units."""
+    # Refuse a mem_limit the host cannot contain before writing any file.
+    container_resources.check_explicit_mem_limits(config, meminfo_path=meminfo_path)
     render_bundle(config)
     images = pinned_images(repo_root)
     config.state_dir.mkdir(parents=True, exist_ok=True)
@@ -376,7 +381,12 @@ def render_all(
         f"PAPERCLIP_DATABASE_URL=postgresql://paperclip:{db_password}@db:5432/paperclip\n",
     )
     net_name = host_network_name(config.name)
-    hire_compose_path, hire_policy_file = render_hiring(config, images, net_name)
+    default_mib = container_resources.shared_default_mib(
+        config, meminfo_path=meminfo_path
+    )
+    hire_compose_path, hire_policy_file = render_hiring(
+        config, images, net_name, meminfo_path=meminfo_path, default_mib_=default_mib
+    )
     tls_compose_path, tls_ca_cert, internal_hermes_urls = render_internal_tls(
         config,
         net_name,
@@ -384,13 +394,15 @@ def render_all(
     )
 
     compose_path = paperclip_dir / "compose.yaml"
-    write_compose_yaml(
+    compose_project.write_compose_yaml(
         compose_path,
         paperclip_compose(
             config,
             images,
             ca_cert_path=tls_ca_cert,
-            legacy_volumes=detect_legacy_paperclip_volumes(compose_path),
+            legacy_volumes=compose_project.detect_legacy_paperclip_volumes(
+                compose_path
+            ),
         ),
     )
 
@@ -439,7 +451,7 @@ def render_all(
     hermes_compose_path: Path | None = None
     if config.hermes.runtime == "container":
         hermes_compose_path = hermes_root / "compose.yaml"
-        write_compose_yaml(
+        compose_project.write_compose_yaml(
             hermes_compose_path,
             hermes_container_compose(
                 config,
@@ -447,6 +459,8 @@ def render_all(
                 hermes_root,
                 skills_root=skills_root,
                 git_auth_dir=ensure_auth_scripts_if_needed(config),
+                meminfo_path=meminfo_path,
+                default_mib_=default_mib,
             ),
         )
 
