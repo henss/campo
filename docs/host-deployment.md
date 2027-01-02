@@ -60,6 +60,14 @@ Install these tools on the Linux host before running `./campo host apply`:
    Pass `--render-only` to write and inspect all files before starting Docker or
    `systemd --user`.
 
+   Rendered Compose files set site-scoped project names (`campo-<name>-paperclip`,
+   `campo-<name>-hermes`, `campo-<name>-tls`, and `campo-<name>-hire`) so separate
+   connected-host sites or disposable tests on the same Docker host never collide.
+   Upgrading an existing deployment whose legacy Compose files lacked a top-level
+   `name:` automatically preserves its existing `paperclip_pgdata` and
+   `paperclip_paperclip` volumes and replaces that site's legacy containers without
+   affecting other sites.
+
 5. Check binaries, Paperclip health, Hermes ports, and Git host token status:
 
    ```bash

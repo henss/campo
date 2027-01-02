@@ -14,6 +14,7 @@ from control_plane.common.constants import CheckResult
 from control_plane.host import approvals, browser, cli_output, readonly_mounts
 from control_plane.host.cli_output import print_doctor, print_plan
 from control_plane.host.cli_parser import build_parser
+from control_plane.host.compose_project import retire_legacy_containers_if_marked
 from control_plane.host.config import HostConfig, load
 from control_plane.host.delivery import (
     check_systemd_linger,
@@ -246,6 +247,7 @@ def _require_bin(name: str) -> str:
 
 
 def _compose_up(docker: str, compose_file: str) -> None:
+    retire_legacy_containers_if_marked(docker, compose_file)
     subprocess.run(  # noqa: S603 -- fixed docker compose command
         [docker, "compose", "-f", compose_file, "up", "-d", "--wait"], check=True
     )

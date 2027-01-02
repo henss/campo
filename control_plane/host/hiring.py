@@ -11,10 +11,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import yaml
-
 from control_plane.common.constants import CheckResult
 from control_plane.common.yaml_io import write_private_once
+from control_plane.host.compose_project import (
+    compose_project_name,
+    detect_legacy_volumes,
+    legacy_volume_specs,
+    write_compose_yaml,
+)
 from control_plane.host.internal_tls import INTERNAL_TLS_PROXY_HOST
 
 if TYPE_CHECKING:
@@ -424,16 +428,19 @@ def render_hiring(
         volumes[f"{prefix}-data"] = {}
         volumes[f"{prefix}-supervisor"] = {}
     compose_path = hdir / "compose.yaml"
-    compose_path.write_text(
-        yaml.safe_dump(
-            {
-                "services": services,
-                "volumes": volumes,
-                "networks": {"campo_host": {"name": network_name, "external": True}},
-            },
-            sort_keys=False,
-        ),
-        encoding="utf-8",
+    vol_names = tuple(volumes)
+    legacy_project = compose_path.parent.name
+    legacy_vols = detect_legacy_volumes(
+        compose_path, vol_names, legacy_project=legacy_project
+    )
+    write_compose_yaml(
+        compose_path,
+        {
+            "name": compose_project_name(config.name, "hire"),
+            "services": services,
+            "volumes": legacy_volume_specs(vol_names, legacy_vols, legacy_project),
+            "networks": {"campo_host": {"name": network_name, "external": True}},
+        },
     )
     policy_file = hire_policy_path(config.state_dir)
     policy_file.parent.mkdir(parents=True, exist_ok=True)

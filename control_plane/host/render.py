@@ -2,6 +2,7 @@
 
 import os
 import secrets
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,12 @@ from control_plane.catalog.pins import pinned_images as pinned_images
 from control_plane.common.constants import xdg_config_dir
 from control_plane.common.yaml_io import write_private_once
 from control_plane.host import browser_config, container_ids
+from control_plane.host.compose_project import (
+    compose_project_name,
+    detect_legacy_paperclip_volumes,
+    paperclip_volume_specs,
+    write_compose_yaml,
+)
 from control_plane.host.config import HermesProfile, HostConfig
 from control_plane.host.delivery import render_delivery_assets
 from control_plane.host.discussions.config import install_moderator_plugin
@@ -78,6 +85,7 @@ def paperclip_compose(
     images: dict[str, str],
     *,
     ca_cert_path: Path | None = None,
+    legacy_volumes: Collection[str] = (),
 ) -> dict[str, Any]:
     """Build Paperclip Docker Compose referencing host.docker.internal for host Hermes."""
     port = config.paperclip.port
@@ -166,8 +174,9 @@ def paperclip_compose(
     }
     browser_config.update_paperclip_environment(server_service, config)
     compose: dict[str, Any] = {
+        "name": compose_project_name(config.name, "paperclip"),
         "services": {"db": db_service, "server": server_service},
-        "volumes": {"pgdata": {}, "paperclip": {}},
+        "volumes": paperclip_volume_specs(frozenset(legacy_volumes)),
     }
     if container_runtime:
         # Matches components/orchestration/paperclip/deploy/templates/paperclip.compose.yml.j2:
@@ -307,6 +316,7 @@ def hermes_container_compose(
         apply_container_ca(config, profile, svc)
         services[f"hermes-{profile.id}"] = svc
     return {
+        "name": compose_project_name(config.name, "hermes"),
         "services": services,
         "networks": {
             "campo_host": {
@@ -374,12 +384,14 @@ def render_all(
     )
 
     compose_path = paperclip_dir / "compose.yaml"
-    compose_path.write_text(
-        yaml.safe_dump(
-            paperclip_compose(config, images, ca_cert_path=tls_ca_cert),
-            sort_keys=False,
+    write_compose_yaml(
+        compose_path,
+        paperclip_compose(
+            config,
+            images,
+            ca_cert_path=tls_ca_cert,
+            legacy_volumes=detect_legacy_paperclip_volumes(compose_path),
         ),
-        encoding="utf-8",
     )
 
     skills_root, skills_dir = _prepare_skills_dir(config)
@@ -427,18 +439,15 @@ def render_all(
     hermes_compose_path: Path | None = None
     if config.hermes.runtime == "container":
         hermes_compose_path = hermes_root / "compose.yaml"
-        hermes_compose_path.write_text(
-            yaml.safe_dump(
-                hermes_container_compose(
-                    config,
-                    images,
-                    hermes_root,
-                    skills_root=skills_root,
-                    git_auth_dir=ensure_auth_scripts_if_needed(config),
-                ),
-                sort_keys=False,
+        write_compose_yaml(
+            hermes_compose_path,
+            hermes_container_compose(
+                config,
+                images,
+                hermes_root,
+                skills_root=skills_root,
+                git_auth_dir=ensure_auth_scripts_if_needed(config),
             ),
-            encoding="utf-8",
         )
 
     delivery_units, delivery_routing_file = render_delivery_assets(

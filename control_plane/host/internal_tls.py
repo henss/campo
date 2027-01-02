@@ -22,6 +22,10 @@ from urllib.parse import urlsplit
 import yaml
 
 from control_plane.common.constants import CheckResult
+from control_plane.host.compose_project import (
+    compose_project_name,
+    mark_legacy_compose_if_needed,
+)
 from control_plane.host.internal_tls_certs import (
     INTERNAL_TLS_PROXY_HOST as INTERNAL_TLS_PROXY_HOST,
 )
@@ -156,6 +160,7 @@ def tls_proxy_compose(
     # Double-escape `$p` as `$$p` so Compose does not interpolate it as empty.
     health_cmd = f"for p in {port_list}; do nc -z 127.0.0.1 $$p || exit 1; done"
     return {
+        "name": compose_project_name(config.name, "tls"),
         "services": {
             INTERNAL_TLS_PROXY_HOST: {
                 "image": INTERNAL_TLS_PROXY_IMAGE,
@@ -246,6 +251,7 @@ def render_internal_tls(
     if extra.zulip_upstream is not None:
         listen_ports.append(443)
     tls_compose_path = tdir / "compose.yaml"
+    mark_legacy_compose_if_needed(tls_compose_path)
     tls_compose_path.write_text(
         yaml.safe_dump(
             tls_proxy_compose(
